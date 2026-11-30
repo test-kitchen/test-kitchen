@@ -1,0 +1,130 @@
+require_relative "errors"
+
+module Kitchen
+  # Coordinates managed VM operations supplied by an opted-in driver.
+  # @api private
+  class ManagedVMLifecycle
+    class StateUnchanged < ActionFailed; end
+
+    def self.validate_owner!(state, driver_name)
+      records = state[:managed_vm]
+      return unless records
+      return if driver_name && driver_name == records[:driver]
+
+      raise StateUnchanged, "Restore the managed VM driver (#{records[:driver]}) in the Kitchen configuration."
+    end
+
+    def self.validate_guest!(state, instance_name)
+      records = state[:managed_vm]
+      return if !records || records.dig(:current, :ready)
+
+      raise StateUnchanged, "The VM has no confirmed guest connection. Run `kitchen create #{instance_name}` to reconnect."
+    end
+
+    def self.failure_message(action, instance_name, problem)
+      "Kitchen could not #{action} #{instance_name}. #{problem} Then retry `kitchen #{action} #{instance_name}`."
+    end
+
+    def initialize(adapter, state_file, driver_name, instance_name)
+      @adapter = adapter
+      @state_file = state_file
+      @driver_name = driver_name
+      @instance_name = instance_name
+    end
+
+    def create(state)
+      records = load_records(state)
+      record = records[:current]
+      result = record[:removed] ? :absent : lookup(record) if record
+
+      if record.nil? || record[:removed] || (record[:id] && result == :absent)
+        locator = @adapter.prepare(state)
+        raise ClientError, "A managed VM driver must supply a recovery locator." if locator.nil?
+
+        records[:cleanup] << record if record
+        record = records[:current] = { locator: }
+        checkpoint(state)
+        result = :absent
+      end
+
+      if result == :absent || (result == :replay && !record[:id])
+        id = @adapter.create(record) { checkpoint(state) }
+        confirm(record, require_vm(id, record, :create), state) if id
+        result = lookup(record)
+      end
+
+      id = require_vm(result, record, :create)
+      confirm(record, id, state)
+      @adapter.start(id, record, state) { checkpoint(state) }
+      record[:ready] = true
+    end
+
+    def destroy(state)
+      records = load_records(state)
+      if (record = records[:current])
+        remove(record, state) unless record[:removed]
+        @adapter.cleanup(record) { checkpoint(state) }
+      end
+      records.fetch(:cleanup).each { |retired| @adapter.cleanup(retired) { checkpoint(state) } }
+    end
+
+    private
+
+    def remove(record, state)
+      result = lookup(record)
+      unless result == :absent
+        id = require_vm(result, record, :destroy)
+        record[:ready] = false
+        record[:id] = id
+        checkpoint(state)
+        removed = @adapter.remove(id, record) { checkpoint(state) }
+        unless removed == :absent || lookup(record) == :absent
+          raise ActionFailed, "The hypervisor did not confirm that the VM was deleted. Check the VM in the hypervisor."
+        end
+      end
+      record[:ready] = false
+      record[:removed] = true
+      checkpoint(state)
+    end
+
+    def load_records(state)
+      return state[:managed_vm] if state[:managed_vm]
+
+      record = @adapter.recover(state)
+      state[:managed_vm] = { driver: @driver_name, current: record, cleanup: [] }
+      checkpoint(state) if record
+      state.fetch(:managed_vm)
+    end
+
+    def lookup(record)
+      @adapter.lookup(record[:id] || record.fetch(:locator), confirmed: !!record[:id], record:)
+    end
+
+    def require_vm(result, record, action)
+      if result.is_a?(String) && !result.empty? && (!record[:id] || record[:id] == result)
+        return result
+      end
+
+      problem = if action == :create && result == :absent
+                  "The hypervisor did not register the VM."
+                else
+                  "The hypervisor did not confirm which VM belongs to this instance."
+                end
+      raise ActionFailed, "#{problem} Check the VM in the hypervisor."
+    end
+
+    def confirm(record, id, state)
+      return if record[:id] == id
+
+      record[:id] = id
+      checkpoint(state)
+    end
+
+    def checkpoint(state)
+      @state_file.write_atomically(state)
+    rescue SystemCallError, IOError => e
+      raise StateUnchanged, "Could not save VM progress for #{@instance_name}. " \
+        "Check permissions and free space for #{@state_file.path}. (#{e.message})"
+    end
+  end
+end

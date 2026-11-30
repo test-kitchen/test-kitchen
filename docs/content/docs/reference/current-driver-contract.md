@@ -132,3 +132,55 @@ requires. In particular:
 Future work should make the driver contract explicit, reduce reliance on
 shared mutable state, and clarify which responsibilities belong to drivers
 versus transports and other plugin types.
+
+## Managed VM lifecycle
+
+Drivers can opt in by implementing `managed_vm_adapter` and returning an
+adapter. Kitchen resolves it once per transition. A driver that returns
+`nil` uses the current `create(state)` and `destroy(state)` path.
+Adapter selection runs before the lock is acquired. Leave instance state
+reads and provider operations to the adapter methods.
+
+Participating drivers implement `with_instance_lifecycle { ... }` to hold a
+cross-process lock for the project and instance. Acquire it before yielding
+exactly once, return the block result, and release it if the block raises.
+Kitchen calls it before reading instance state and releases it after lifecycle
+hooks and state updates. A lifecycle hook must avoid re-entering the same
+locked instance. Standalone commands such as `package` and `doctor` do not
+use the wrapper.
+
+The adapter implements these operations:
+
+| Method | Contract |
+| --- | --- |
+| `recover(state)` | Convert existing driver state into a VM record, or return `nil` if there is no recoverable VM or associated resource. Raise `Kitchen::ActionFailed` if existing state needs manual reconciliation. |
+| `prepare(state)` | Return a fresh recovery locator before performing any operation that can create the VM. |
+| `lookup(reference, confirmed:, record:)` | Return a confirmed stable ID as a nonempty string, `:absent` for confirmed absence, `:replay` when a pending create can safely repeat the same request, or `nil` for an unresolved result. A driver can instead raise `Kitchen::ActionFailed` with specific recovery instructions. |
+| `create(record) { ... }` | Create or safely repeat registration of the VM described by the record. Return a confirmed stable ID if the provider supplies one, or `nil` so Kitchen can recover it by locator. |
+| `start(id, record, state) { ... }` | Start an owned VM as needed and prepare the guest. Store connection details in instance state. |
+| `remove(id, record) { ... }` | Stop and delete the VM by ID as needed. Return `:absent` if the provider confirmed deletion. Otherwise Kitchen checks for confirmed absence afterwards. |
+| `cleanup(record) { ... }` | Release the associated resources for that record. Return normally when cleanup is complete. Raise an expected failure if it needs to be retried. |
+
+A record has a driver-supplied `:locator` and, once confirmed, an `:id`.
+Kitchen records confirmed removal before asking the driver to clean up.
+Kitchen treats the saved guest connection as unavailable during teardown
+and until a subsequent create successfully prepares a guest.
+Drivers may store associated resources and other progress under `:data`.
+Use YAML-safe values with string or symbol hash keys. Keep resource information
+with its VM record so a later create can preserve older cleanup work. Kitchen
+reserves the top-level `:managed_vm` key. The operations that receive a block
+can call it to save record changes before a side effect. Update the record
+before yielding and stop the operation if that save raises.
+
+When `confirmed:` is true, use the stable ID for lookup even if the display
+name has changed. When it is false, use the recovery locator and reject
+ambiguous matches. A VM may still be registering after the create call
+returns. Wait according to the platform's semantics and report uncertainty
+when visibility cannot be established. An empty or failed inventory query
+alone is insufficient evidence for `:absent`. Likewise, report `:replay`
+only when the original request can be repeated without creating another VM.
+Make cleanup safe to call again after interruption.
+
+Use `Kitchen::ActionFailed` for expected conditions and give the operator a
+plain explanation and a concrete check or fix. Kitchen adds the instance
+name and the command to retry.
