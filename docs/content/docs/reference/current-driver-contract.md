@@ -135,18 +135,21 @@ versus transports and other plugin types.
 
 ## Managed VM lifecycle
 
-![Managed VM lifecycle showing the create and destroy sequences and the driver signals Kitchen uses](/images/managed-vm-lifecycle.png)
-
 Drivers can opt in by implementing `managed_vm_adapter` and returning an
 adapter. Kitchen resolves it once per transition. A driver that returns
 `nil` uses the current `create(state)` and `destroy(state)` path.
 Adapter selection runs before the lock is acquired. Leave instance state
 reads and provider operations to the adapter methods.
 
+See [Managed VM Lifecycle]({{< relref "managed-vm-lifecycle" >}}) for the
+create and destroy sequence Kitchen runs.
+
+### Implement the driver adapter
+
 Participating drivers implement `with_instance_lifecycle { ... }` to hold a
 cross-process lock for the project and instance. Acquire it before yielding
 exactly once, return the block result, and release it if the block raises.
-Kitchen calls it before reading instance state and releases it after lifecycle
+The block starts before Kitchen reads instance state and includes lifecycle
 hooks and state updates. A lifecycle hook must avoid re-entering the same
 locked instance. Standalone commands such as `package` and `doctor` do not
 use the wrapper.

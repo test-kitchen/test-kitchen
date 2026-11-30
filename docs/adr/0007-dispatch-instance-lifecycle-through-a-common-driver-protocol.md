@@ -25,6 +25,25 @@ Existing drivers keep their current entry points and behaviour. Participation in
 the new protocol is opt-in. Use UTM and Parallels to validate the contract before
 migrating existing drivers individually.
 
+## Core create and destroy workflow
+
+![Flowchart of Kitchen core dispatching create and destroy, saving progress, handling uncertain outcomes, and releasing the instance lock](../static/images/managed-vm-lifecycle-flowchart.png)
+
+Kitchen selects the configured driver and dispatches to its existing entry
+points or the opt-in lifecycle. In the opt-in path the driver holds the
+instance lock while Kitchen reads and updates state. Create saves a recovery
+locator and then the confirmed VM ID before boot. Destroy resolves the VM,
+confirms removal, and clears state after cleanup. Kitchen checks again when
+the driver reports uncertainty. If the outcome stays unresolved through
+the retry deadline or cleanup fails, Kitchen keeps saved progress and
+reports the next step. The driver
+releases the lock after state updates and lifecycle hooks.
+
+The [core lifecycle reference](../content/docs/reference/managed-vm-lifecycle.md)
+describes the workflow in text. The
+[driver contract](../content/docs/reference/current-driver-contract.md)
+defines the operations implemented by plugins.
+
 ## Consequences
 
 Centralising platform operations in core would couple Kitchen to provider
