@@ -9,13 +9,17 @@ module Kitchen
   module Box
     # Publishes an archive built from a driver's checked export payload.
     class Package
-      def initialize(output, provider:)
+      def initialize(output, provider:, architecture:)
         @output = File.expand_path(output)
-        @provider = provider
+        unless architecture.is_a?(String) && !architecture.strip.empty?
+          raise ActionFailed, "Package requires the exported VM architecture"
+        end
+
+        @metadata = { provider: provider, architecture: architecture }
       end
 
       # The driver exports into the yielded directory and returns its top-level payload names.
-      def publish(runner:)
+      def publish(runner:, before_publish: nil)
         if File.exist?(@output) || File.symlink?(@output)
           raise ActionFailed, "Package already exists: #{@output}"
         end
@@ -25,11 +29,12 @@ module Kitchen
           Dir.mkdir(payload)
           names = yield payload
           validate_names(names)
-          File.write(File.join(payload, "metadata.json"), JSON.generate(provider: @provider),
+          File.write(File.join(payload, "metadata.json"), JSON.generate(@metadata),
             mode: File::WRONLY | File::CREAT | File::EXCL)
           archive = File.join(stage, "package.box")
           runner.call("/usr/bin/tar", "-cf", archive, "-C", payload, "--", "metadata.json", *names)
           File.chmod(0o600, archive)
+          before_publish&.call
           link_archive(archive)
         end
         @output

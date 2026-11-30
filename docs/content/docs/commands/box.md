@@ -44,11 +44,14 @@ and size for local catalog files. It creates no lease and skips remote I/O.
 Drivers still handle their own validation for direct local paths.
 
 Drivers can publish a package with `Kitchen::Box::Package` from
-`kitchen/box/package`. Pass the destination and provider to the constructor,
-then call `publish(runner: method(:command))`. In the block, export and
-validate the VM payload in the supplied staging directory and return the
-top-level names to archive. Kitchen writes `metadata.json`, publishes the
-archive without replacing an existing file, and removes the staging directory.
+`kitchen/box/package`. Pass the destination, provider and exported VM architecture
+(for example, `arm64` or `amd64`), then call `publish(runner: method(:command))`.
+In the block, export and validate the VM payload in the supplied staging
+directory and return the top-level names to archive. Kitchen writes
+`metadata.json`, publishes the archive without replacing an existing file, and
+removes the staging directory.
+A driver can pass a `before_publish:` callable to recheck the source VM after
+archiving and before the archive becomes visible.
 
 ```sh
 kitchen box prune --dry-run
