@@ -17,6 +17,7 @@ module Kitchen
 
         uri = URI.parse(url)
         uri.is_a?(URI::HTTP) && !uri.host.to_s.empty? && !uri.userinfo && !uri.fragment &&
+          (1..65_535).cover?(uri.port) &&
           (uri.scheme == "https" || LOOPBACK.include?(uri.hostname))
       rescue URI::InvalidURIError
         false
@@ -44,7 +45,7 @@ module Kitchen
         end
         raise UserError, "Too many redirects while downloading remote box"
       rescue URI::Error, SocketError, SystemCallError, IOError, Timeout::Error, OpenSSL::SSL::SSLError,
-             Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError => e
+             Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError, Net::ProtocolError => e
         raise UserError, "Cannot download remote box (#{e.class})"
       end
 

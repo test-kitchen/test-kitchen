@@ -136,6 +136,13 @@ describe Kitchen::Box::Catalog do
     end
   end
 
+  it "rejects remote archive ports outside the TCP range" do
+    remote = @entry.reject { |key| key == "file" }
+    [0, 65_536, 999_999_999_999_999_999_999_999].each do |port|
+      assert_raises(Kitchen::UserError) { catalog(remote.merge("url" => "http://127.0.0.1:#{port}/archive.box")) }
+    end
+  end
+
   it "reports failed checks as JSON and exits unsuccessfully outside a Kitchen project" do
     catalog(@entry, @entry.merge("architecture" => "amd64", "file" => "missing.box"))
     kitchen = File.expand_path("../../bin/kitchen", __dir__)
@@ -231,12 +238,25 @@ describe "remote box archives" do
     _(@cache.fetch(source, entry, SecureRandom.uuid)).must_equal path
   end
 
+  it "reports rejected HTTPS proxy connections as JSON download failures" do
+    url = "https://example.invalid/archive.box"
+    remote_catalog("#{url}?token=private")
+
+    requests = serve("407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n") do |proxy_url|
+      with_env("http_proxy" => proxy_url.delete_suffix("/archive.box"), "no_proxy" => nil, "NO_PROXY" => nil) do
+        _(doctor(1)).must_equal({ "url" => url, "error" => "Cannot download remote box (Net::HTTPClientException)" })
+      end
+    end
+    _(requests).must_equal ["example.invalid:443"]
+  end
+
   {
     "corrupt archive" => ["200 OK\r\nContent-Length: 3\r\n\r\nbad", /SHA-256 or size mismatch/],
     "truncated archive" => ["200 OK\r\nContent-Length: 3\r\n\r\nbo", /Size mismatch|Cannot download remote box \(EOFError\)/],
     "oversized archive" => ["200 OK\r\nContent-Length: 4\r\n\r\nbox!", /Size mismatch/],
     "HTTP error" => ["404 Not Found\r\nContent-Length: 0\r\n\r\n", /HTTP 404/],
     "unsupported redirect" => ["302 Found\r\nLocation: file:///archive.box\r\nContent-Length: 0\r\n\r\n", /Unsupported remote box URL/],
+    "redirect to an invalid port" => ["302 Found\r\nLocation: http://127.0.0.1:999999999999999999999999/archive.box\r\nContent-Length: 0\r\n\r\n", /Unsupported remote box URL/],
   }.each do |description, (response, message)|
     it "rejects a remote #{description} in doctor and cache" do
       serve(response, response) do |url|
