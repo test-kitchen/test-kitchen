@@ -43,6 +43,13 @@ selectors. This checks the selection and cache destination, plus readability
 and size for local catalog files. It creates no lease and skips remote I/O.
 Drivers still handle their own validation for direct local paths.
 
+Drivers can publish a package with `Kitchen::Box::Package` from
+`kitchen/box/package`. Pass the destination and provider to the constructor,
+then call `publish(runner: method(:command))`. In the block, export and
+validate the VM payload in the supplied staging directory and return the
+top-level names to archive. Kitchen writes `metadata.json`, publishes the
+archive without replacing an existing file, and removes the staging directory.
+
 ```sh
 kitchen box prune --dry-run
 kitchen box prune --dry-run --cache /path/to/local/cache --json
