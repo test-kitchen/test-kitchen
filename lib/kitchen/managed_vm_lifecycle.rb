@@ -4,6 +4,9 @@ module Kitchen
   # Coordinates managed VM operations supplied by an opted-in driver.
   # @api private
   class ManagedVMLifecycle
+    LOOKUP_TIMEOUT = 30
+    LOOKUP_INTERVAL = 1
+
     class StateUnchanged < ActionFailed; end
 
     def self.validate_owner!(state, driver_name)
@@ -78,7 +81,7 @@ module Kitchen
         record[:id] = id
         checkpoint(state)
         removed = @adapter.remove(id, record) { checkpoint(state) }
-        unless removed == :absent || lookup(record) == :absent
+        unless removed == :absent || lookup(record, deleting: true) == :absent
           raise ActionFailed, "The hypervisor did not confirm that the VM was deleted. Check the VM in the hypervisor."
         end
       end
@@ -96,8 +99,30 @@ module Kitchen
       state.fetch(:managed_vm)
     end
 
-    def lookup(record)
-      @adapter.lookup(record[:id] || record.fetch(:locator), confirmed: !!record[:id], record:)
+    def lookup(record, deleting: false)
+      deadline = monotonic_time + LOOKUP_TIMEOUT
+      reference = record[:id] || record.fetch(:locator)
+      reason = nil
+      loop do
+        remaining = deadline - monotonic_time
+        if remaining <= 0
+          message = "Timed out waiting for the provider to confirm the VM status. Check the VM in the provider."
+          raise ActionFailed, [message, reason].compact.join(" ")
+        end
+
+        result = @adapter.lookup(reference, confirmed: !!record[:id], record:, timeout: remaining)
+        uncertain = result == :uncertain || (result.is_a?(Array) && result.first == :uncertain)
+        still_present = deleting && result == record[:id]
+        return result unless uncertain || still_present
+
+        reason = result[1] if result.is_a?(Array) && result[1]
+        remaining = deadline - monotonic_time
+        sleep([remaining, LOOKUP_INTERVAL].min) if remaining > 0
+      end
+    end
+
+    def monotonic_time
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
 
     def require_vm(result, record, action)

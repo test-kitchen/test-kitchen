@@ -1,4 +1,5 @@
 require "minitest/autorun"
+require "mocha/minitest"
 require "tmpdir"
 require "kitchen"
 require "kitchen/command"
@@ -29,7 +30,7 @@ end
 describe Kitchen::ManagedVMLifecycle do
   let(:adapter_class) do
     Class.new do
-      attr_accessor :lookup_result, :create_result, :cleanup_error, :locator, :recovery_record
+      attr_accessor :lookup_result, :lookup_results, :removal_results, :create_result, :cleanup_error, :locator, :recovery_record
       attr_reader :events
 
       def initialize(state_file)
@@ -48,6 +49,8 @@ describe Kitchen::ManagedVMLifecycle do
 
       def lookup(reference, confirmed:, **)
         events << [:lookup, reference, confirmed]
+        return lookup_results.shift unless lookup_results.nil? || lookup_results.empty?
+
         lookup_result
       end
 
@@ -64,6 +67,7 @@ describe Kitchen::ManagedVMLifecycle do
 
       def remove(id, _record, &_checkpoint)
         events << [:remove, id]
+        self.lookup_results = removal_results
         self.lookup_result = :absent
         nil
       end
@@ -140,6 +144,38 @@ describe Kitchen::ManagedVMLifecycle do
 
     _(@adapter.events.map(&:first)).must_equal %i{create lookup lookup lookup}
     _(@state_file.read[:managed_vm][:current]).must_equal({ locator: "planned-vm", id: "stable-id" })
+  end
+
+  it "polls through uncertain registration without repeating create" do
+    @adapter.create_result = "stable-id"
+    @adapter.lookup_results = [[:uncertain, "Still registering."], "stable-id"]
+
+    instance.create
+
+    _(@adapter.events.map(&:first)).must_equal %i{create lookup lookup start}
+  end
+
+  it "retains the checkpoint and explains the uncertainty when the deadline expires" do
+    @adapter.create_result = "stable-id"
+    @adapter.lookup_result = [:uncertain, "The VM is still registering."]
+    Kitchen::ManagedVMLifecycle.any_instance.stubs(:monotonic_time).returns(0, 0, 31)
+
+    error = assert_raises(Kitchen::ManagedVMFailure) { instance.create }
+
+    _(error.message).must_include "Timed out"
+    _(error.message).must_include "The VM is still registering."
+    _(@adapter.events.map(&:first)).must_equal %i{create lookup}
+    _(@state_file.read.dig(:managed_vm, :current, :id)).must_equal "stable-id"
+  end
+
+  it "waits for confirmed absence after requesting deletion" do
+    @adapter.create_result = @adapter.lookup_result = "stable-id"
+    instance.create
+    @adapter.removal_results = ["stable-id", :absent]
+
+    instance.destroy
+
+    _(@adapter.events.map(&:first).last(4)).must_equal %i{remove lookup lookup cleanup}
   end
 
   it "reuses the saved locator when the driver confirms create can be replayed" do

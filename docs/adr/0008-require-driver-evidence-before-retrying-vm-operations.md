@@ -9,12 +9,19 @@ Proposed for Test Kitchen maintainer review
 ## Decision
 
 Under the [common driver lifecycle protocol](0007-dispatch-instance-lifecycle-through-a-common-driver-protocol.md),
-the driver interprets provider responses and waits for registration when
-necessary. Kitchen permits a new create attempt only when the driver confirms
-the VM is absent or can safely repeat the original request without creating
-another VM. Kitchen retains recovery information until the driver confirms the
+the driver turns one provider observation into a generic signal. Kitchen
+owns the polling interval and deadline, including the decision to stop and
+ask the operator to intervene. The driver limits each lookup to the
+remaining time supplied by Kitchen. Kitchen permits a new create attempt
+only when the driver confirms the VM is absent or can safely repeat the
+original request without creating another VM. Kitchen retains recovery
+information until the driver confirms the
 VM is gone and associated cleanup has succeeded. A lookup timeout, ambiguous
 match or inventory error leaves the outcome unresolved.
+
+Keeping retry timing in Kitchen gives providers the same recovery behaviour.
+The driver uses its knowledge of the provider to distinguish a temporary
+unknown result from confirmed absence or a problem the operator must fix.
 
 Before calling the driver operation that can create a VM, Kitchen saves a
 driver-supplied recovery locator. Before calling the operation that boots the

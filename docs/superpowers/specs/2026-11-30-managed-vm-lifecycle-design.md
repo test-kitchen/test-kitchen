@@ -20,8 +20,9 @@ choices.
 The driver interprets provider responses. For a lookup it can report a
 confirmed VM with a stable ID, confirmed absence, or an unresolved result.
 For a repeated create request it can also establish that the provider will
-safely repeat the original request. The driver owns polling and deadlines
-for delayed visibility. A timeout, ambiguous match or inventory error
+safely repeat the original request. Core owns the polling and deadline.
+The driver reports uncertainty for a temporary unknown result and raises
+an actionable error when the operator must intervene. A deadline expiry
 leaves the result unresolved. Core retains the saved progress and reports
 the action failure through its usual failure path.
 
@@ -36,8 +37,8 @@ treats driver identifiers as opaque. UTM stays a standalone plugin.
 2. On retry, check the saved locator or confirmed ID first. If the original
    VM is found, continue with that VM. If a create may have been issued,
    repeat it only on confirmed absence or when the driver can safely repeat
-   the original request. An unresolved result ends the attempt and keeps
-   the saved information.
+   the original request. Kitchen checks again on uncertainty until the
+   deadline, then ends the attempt and keeps the saved information.
 3. Save the confirmed stable ID before starting the VM. A planned ID is a
    locator until the driver confirms ownership. If the provider returns a
    confirmed ID before inventory catches up, save it before waiting.
@@ -109,7 +110,7 @@ action results and compatibility.
 | --- | --- |
 | Interrupted after create is issued and before the stable ID is saved | Retry finds the original VM by the recovery locator and saves its ID before boot. |
 | Driver supplies a planned UUID before registration | The UUID is treated as a locator until the driver confirms registration. |
-| Registration appears after the first lookup | The driver waits for visibility and Kitchen issues no duplicate create. |
+| Registration appears after the first lookup | Kitchen polls through uncertainty and issues no duplicate create. |
 | Lookup expires, is ambiguous, or fails | Kitchen keeps recovery information and issues no duplicate create or destructive cleanup based on that result. |
 | A save fails before create or boot | Kitchen skips that operation and retains the last successful action. |
 | Managed VM is renamed after its ID is saved | Subsequent operations still target the same ID. |
