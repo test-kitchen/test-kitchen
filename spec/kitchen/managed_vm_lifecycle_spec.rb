@@ -30,7 +30,7 @@ end
 describe Kitchen::ManagedVMLifecycle do
   let(:adapter_class) do
     Class.new do
-      attr_accessor :lookup_result, :lookup_results, :removal_results, :create_result, :cleanup_error, :locator, :recovery_record
+      attr_accessor :lookup_result, :lookup_results, :removal_results, :create_result, :cleanup_error, :locator, :recovery_record, :start_error, :prepare_error
       attr_reader :events
 
       def initialize(state_file)
@@ -44,6 +44,8 @@ describe Kitchen::ManagedVMLifecycle do
       end
 
       def prepare(_state)
+        raise Kitchen::ActionFailed, prepare_error if prepare_error
+
         locator
       end
 
@@ -62,6 +64,8 @@ describe Kitchen::ManagedVMLifecycle do
 
       def start(id, _record, state, &_checkpoint)
         events << [:start, id, @state_file.read.fetch(:managed_vm).fetch(:current)]
+        raise Kitchen::ActionFailed, start_error if start_error
+
         state[:hostname] = "guest.test"
       end
 
@@ -89,15 +93,17 @@ describe Kitchen::ManagedVMLifecycle do
     FileUtils.remove_entry(@directory)
   end
 
-  def instance
-    driver = ManagedVMSpecDriver.new
-    driver.managed_vm_adapter = @adapter
-    driver.lock_path = File.join(@directory, "lifecycle.lock")
+  def instance(driver: nil, hooks: {})
+    unless driver
+      driver = ManagedVMSpecDriver.new
+      driver.managed_vm_adapter = @adapter
+      driver.lock_path = File.join(@directory, "lifecycle.lock")
+    end
     Kitchen::Instance.new(
       suite: Kitchen::Suite.new(name: "default"),
       platform: Kitchen::Platform.new(name: "ubuntu"),
       driver: driver,
-      lifecycle_hooks: Kitchen::LifecycleHooks.new({}, @state_file),
+      lifecycle_hooks: Kitchen::LifecycleHooks.new(hooks, @state_file),
       provisioner: Kitchen::Provisioner::Dummy.new,
       transport: Kitchen::Transport::Dummy.new,
       verifier: Kitchen::Verifier::Dummy.new,
@@ -289,6 +295,75 @@ describe Kitchen::ManagedVMLifecycle do
 
     _(error.message).must_include "Restore the managed VM driver"
     _(@state_file.read.dig(:managed_vm, :current, :id)).must_equal "stable-id"
+  end
+
+  it "prevents login and exec after switching to a different driver" do
+    @adapter.create_result = @adapter.lookup_result = "stable-id"
+    instance.create
+    target = instance(driver: Kitchen::Driver::Dummy.new)
+    target.transport.expects(:connection).never
+
+    error = assert_raises(Kitchen::ManagedVMFailure) { target.login }
+    _(error.message).must_include "Restore the managed VM driver"
+    assert_raises(Kitchen::ManagedVMFailure) { target.remote_exec("hostname") }
+  end
+
+  it "leaves the managed_vm key available to a legacy driver" do
+    @state_file.write(managed_vm: true, last_action: "create")
+    target = instance(driver: Kitchen::Driver::Dummy.new)
+
+    target.create
+    _(@state_file.read[:managed_vm]).must_equal true
+    target.destroy
+    _(File.exist?(@state_file.path)).must_equal false
+  end
+
+  it "preserves a legacy managed_vm key when an adopting driver cannot use it" do
+    @state_file.write(managed_vm: { legacy: "value" })
+
+    assert_raises(Kitchen::ManagedVMFailure) { instance.create }
+
+    _(@state_file.read).must_equal({ managed_vm: { legacy: "value" } })
+    _(@adapter.events).must_be_empty
+  end
+
+  it "checkpoints unavailable readiness before repeating create" do
+    @adapter.create_result = @adapter.lookup_result = "stable-id"
+    target = instance
+    target.create
+    @adapter.start_error = "The guest address changed."
+    target.transport.expects(:connection).never
+
+    assert_raises(Kitchen::ManagedVMFailure) { target.create }
+
+    _(@adapter.events.last[2][:ready]).must_equal false
+    assert_raises(Kitchen::ManagedVMFailure) { target.remote_exec("hostname") }
+  end
+
+  it "invalidates the old connection before preparing a replacement" do
+    @adapter.create_result = @adapter.lookup_result = "stable-id"
+    target = instance
+    target.create
+    @adapter.lookup_result = :absent
+    @adapter.prepare_error = "Cannot prepare the replacement."
+    target.transport.expects(:connection).never
+
+    assert_raises(Kitchen::ManagedVMFailure) { target.create }
+
+    _(@state_file.read.dig(:managed_vm, :current, :ready)).must_equal false
+    assert_raises(Kitchen::ManagedVMFailure) { target.remote_exec("hostname") }
+  end
+
+  it "does not connect through a remote finally hook or status probe after deletion" do
+    @adapter.create_result = @adapter.lookup_result = "stable-id"
+    target = instance(hooks: { finally_destroy: [{ remote: "hostname" }] })
+    target.create
+    @adapter.cleanup_error = "Close the other process."
+    target.transport.expects(:connection).never
+
+    error = assert_raises(Kitchen::ManagedVMFailure) { target.destroy }
+    _(error.message).must_include "Close the other process."
+    _(target.status(probe: true).dig(:transport_probe, :reachable)).must_equal false
   end
 
   it "checks guest readiness after VM removal without requiring destroy before another create" do

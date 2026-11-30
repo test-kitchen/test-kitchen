@@ -173,7 +173,10 @@ and until a subsequent create successfully prepares a guest.
 Drivers may store associated resources and other progress under `:data`.
 Use YAML-safe values with string or symbol hash keys. Keep resource information
 with its VM record so a later create can preserve older cleanup work. Kitchen
-reserves the top-level `:managed_vm` key. The operations that receive a block
+identifies its top-level `:managed_vm` record by a schema marker. Legacy
+drivers can keep using their existing state keys. Before adopting the
+protocol, clean up any legacy instance already using `:managed_vm` with
+the previous driver. The operations that receive a block
 can call it to save record changes before a side effect. Update the record
 before yielding and stop the operation if that save raises.
 

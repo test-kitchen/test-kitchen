@@ -455,10 +455,18 @@ module Kitchen
 
     def guest_state(action)
       state = state_file.read
-      ManagedVMLifecycle.validate_guest!(state, name)
+      validate_guest_access!(state)
       state
     rescue ManagedVMLifecycle::StateUnchanged => e
       raise ManagedVMFailure, ManagedVMLifecycle.failure_message(action, name, e)
+    end
+
+    def validate_guest_access!(state)
+      return unless ManagedVMLifecycle.records(state)
+
+      adapter = driver.managed_vm_adapter if driver.respond_to?(:managed_vm_adapter)
+      ManagedVMLifecycle.validate_owner!(state, adapter ? driver.class.name : nil)
+      ManagedVMLifecycle.validate_guest!(state, name)
     end
 
     # Perform the create action.
@@ -646,6 +654,7 @@ module Kitchen
     def transport_probe(state)
       return not_created_transport_probe if state[:last_action].nil?
 
+      validate_guest_access!(state)
       transport.connection(state, &:wait_until_ready)
       {
         reachable: true,
@@ -762,11 +771,11 @@ module Kitchen
       end
 
       def persist_state(state, what, managed)
-        return state_file.write(state) unless managed || state[:managed_vm]
+        return state_file.write(state) unless managed || ManagedVMLifecycle.records(state)
 
         state_file.write_atomically(state)
       rescue SystemCallError, IOError => e
-        raise unless managed || state[:managed_vm]
+        raise unless managed || ManagedVMLifecycle.records(state)
 
         failure = "Could not save VM progress. Check permissions and free space for #{state_file.path}. (#{e.message})"
         raise ManagedVMFailure, ManagedVMLifecycle.failure_message(what, instance.name, failure)

@@ -6,11 +6,17 @@ module Kitchen
   class ManagedVMLifecycle
     LOOKUP_TIMEOUT = 30
     LOOKUP_INTERVAL = 1
+    STATE_SCHEMA = "kitchen.managed_vm.v1".freeze
 
     class StateUnchanged < ActionFailed; end
 
-    def self.validate_owner!(state, driver_name)
+    def self.records(state)
       records = state[:managed_vm]
+      records if records.is_a?(Hash) && records[:schema] == STATE_SCHEMA
+    end
+
+    def self.validate_owner!(state, driver_name)
+      records = records(state)
       return unless records
       return if driver_name && driver_name == records[:driver]
 
@@ -18,7 +24,7 @@ module Kitchen
     end
 
     def self.validate_guest!(state, instance_name)
-      records = state[:managed_vm]
+      records = records(state)
       return if !records || records.dig(:current, :ready)
 
       raise StateUnchanged, "The VM has no confirmed guest connection. Run `kitchen create #{instance_name}` to reconnect."
@@ -38,6 +44,10 @@ module Kitchen
     def create(state)
       records = load_records(state)
       record = records[:current]
+      if record && record[:ready]
+        record[:ready] = false
+        checkpoint(state)
+      end
       result = record[:removed] ? :absent : lookup(record) if record
 
       if record.nil? || record[:removed] || (record[:id] && result == :absent)
@@ -91,10 +101,14 @@ module Kitchen
     end
 
     def load_records(state)
-      return state[:managed_vm] if state[:managed_vm]
+      records = self.class.records(state)
+      return records if records
+      if state.key?(:managed_vm)
+        raise StateUnchanged, "Saved state already uses the managed_vm key. Use the previous driver version to clean up the instance before opting in."
+      end
 
       record = @adapter.recover(state)
-      state[:managed_vm] = { driver: @driver_name, current: record, cleanup: [] }
+      state[:managed_vm] = { schema: STATE_SCHEMA, driver: @driver_name, current: record, cleanup: [] }
       checkpoint(state) if record
       state.fetch(:managed_vm)
     end
