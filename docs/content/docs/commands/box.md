@@ -37,6 +37,12 @@ Cache location defaults to
 `~/.cache/test-kitchen/boxes`. Set `KITCHEN_BOX_CACHE` or the supporting
 driver's `box_cache` setting to override it.
 
+Driver authors can include `Kitchen::Box::Source` from `kitchen/box/source`
+and call `validate_catalog_box(provider)` from driver doctor for catalog
+selectors. This checks the selection and cache destination, plus readability
+and size for local catalog files. It creates no lease and skips remote I/O.
+Drivers still handle their own validation for direct local paths.
+
 ```sh
 kitchen box prune --dry-run
 kitchen box prune --dry-run --cache /path/to/local/cache --json
