@@ -94,8 +94,11 @@ module Kitchen
       def validate_location(directory, source_directory)
         actual_root = physical_path(root)
         destination = physical_path(directory)
-        if File.symlink?(root) || within_directory?(actual_root, source_directory) ||
-            within_directory?(destination, source_directory) || within_directory?(source_directory, destination)
+        raise UserError, "Invalid box cache directory: #{root}" if File.symlink?(root)
+        return unless source_directory
+
+        if within_directory?(actual_root, source_directory) || within_directory?(destination, source_directory) ||
+            within_directory?(source_directory, destination)
           raise UserError, "Keep the local box cache outside the manifest directory"
         end
       end

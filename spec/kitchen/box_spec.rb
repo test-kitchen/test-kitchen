@@ -200,7 +200,7 @@ describe "remote box archives" do
   def remote_catalog(url)
     File.write(@manifest, JSON.generate([{
       name: "bento/ubuntu-24.04", version: "202510.26.0", provider: "virtualbox",
-      architecture: "arm64", bytes: 3, sha256: @digest, url: url,
+      architecture: "arm64", bytes: 3, sha256: @digest, url: url
     }]))
     source = Kitchen::Box::Catalog.new(@manifest)
     [source, source.entries.first]
@@ -216,6 +216,67 @@ describe "remote box archives" do
       end
     end
     JSON.parse(output).first
+  end
+
+  def url_driver(config)
+    driver = Struct.new(:config, :instance) do
+      include Kitchen::Box::Source
+      public :box_source, :release_box_source, :validate_remote_box_source
+    end
+    platform = Struct.new(:name).new("ubuntu-24.04")
+    driver.new({ box_cache: @cache.root }.merge(config), Struct.new(:platform).new(platform))
+  end
+
+  it "expands a template and reuses the archive during an unpinned retry" do
+    state = {}
+    driver = nil
+    archive = nil
+    requests = serve("200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      driver = url_driver(
+        box_server: url.delete_suffix("/archive.box") + "/",
+        box_namespace: "bento",
+        box_url_template: "%{server}/%{namespace}/%{platform}/%{version}/%{provider}/%{arch}.box",
+        box_version: "202510.26.0"
+      )
+      assert driver.validate_remote_box_source("virtualbox")
+      refute File.exist?(@cache.root)
+      archive = driver.box_source("virtualbox", state) do
+        _(state.fetch(:box_cache_lease).fetch(:digest)).must_equal @digest
+        refute File.exist?(@cache.root)
+      end
+    end
+    arch = Kitchen::Box::Catalog.host_architecture
+    _(requests).must_equal ["/bento/ubuntu-24.04/202510.26.0/virtualbox/#{arch}.box"]
+    _(File.binread(archive)).must_equal "box"
+    _(driver.box_source("virtualbox", state) { flunk "Unexpected checkpoint" }).must_equal archive
+    driver.config[:box_version] = "next"
+    _(assert_raises(Kitchen::ActionFailed) { driver.box_source("virtualbox", state) }.message).must_match(/Run kitchen destroy/)
+    driver.release_box_source(state)
+    _(state).must_be_empty
+  end
+
+  it "uses an explicit URL over the template and verifies the optional checksum" do
+    requests = serve("200 OK\r\nContent-Length: 3\r\n\r\nbad") do |url|
+      driver = url_driver(box_url: url, box_url_template: "%{unused}", box_sha256: @digest)
+
+      error = assert_raises(Kitchen::ActionFailed) { driver.box_source("parallels", {}) {} }
+      _(error.message).must_match(/SHA-256/)
+      _(Dir.glob(File.join(@cache.root, "*", "archive.box"))).must_be_empty
+    end
+    _(requests).must_equal ["/archive.box"]
+  end
+
+  it "rejects invalid URL configuration during preflight" do
+    driver = url_driver(box_url_template: "https://example.org/%{version}/archive.box")
+    error = assert_raises(Kitchen::ActionFailed) { driver.validate_remote_box_source("utm") }
+    _(error.message).must_match(/Missing value.*version/)
+
+    driver.config[:box] = "local.box"
+    refute driver.validate_remote_box_source("utm")
+
+    driver.config[:box_url] = "https://example.org/archive.box"
+    error = assert_raises(Kitchen::ActionFailed) { driver.validate_remote_box_source("utm") }
+    _(error.message).must_match(/either driver.box or driver.box_url/)
   end
 
   it "verifies a redirected archive in doctor and leaves the cache untouched" do

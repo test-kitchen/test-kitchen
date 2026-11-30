@@ -52,3 +52,36 @@ before discarding the instance state so the driver can release its lease.
 All three commands support `--json` and can filter by `--name`, `--version`,
 `--provider` or `--architecture`. Prune reads only the cache and never needs
 the source manifest.
+
+## Download a box from a configured URL
+
+Drivers that use the shared box loader can opt in to a remote archive using
+`driver.box_url` or `driver.box_url_template`. For example, this project uses
+the Vagrant Cloud archive layout with a native driver:
+
+```yaml
+driver:
+  name: parallels
+  box_server: https://vagrantcloud.com
+  box_namespace: bento
+  box_url_template: "%{server}/%{namespace}/boxes/%{platform}/versions/%{version}/providers/%{provider}/%{arch}/vagrant.box"
+
+platforms:
+  - name: ubuntu-24.04
+    driver:
+      box_version: "202510.26.0"
+```
+
+Kitchen expands the template with the platform name, driver provider and
+host architecture. Give each platform a version when the template uses
+`%{version}`. A platform can set an absolute `box_url` to override the template,
+or set `box` to use a local path or manifest entry. Set `box_url_template: null`
+on a platform that should use another kind of driver source. An explicit
+`box_url` and `box` cannot be combined.
+
+Use optional `box_sha256` and `box_bytes` to verify the archive against expected
+content and size. With no checksum, Kitchen computes a digest after download
+and retains that archive for retries of the same instance. A new instance can
+download the URL again. Set a checksum to allow cache reuse across instances
+without downloading first. URL templates do not change how Vagrant resolves
+named boxes.
