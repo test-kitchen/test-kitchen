@@ -18,7 +18,10 @@ module Kitchen
       end
 
       def validate_remote_box_source(provider)
-        !remote_box_source(provider).nil?
+        return false unless remote_box_source(provider)
+
+        Cache.new(config[:box_cache]).validate_root
+        true
       rescue UserError => e
         raise ActionFailed, e.message
       end
@@ -58,11 +61,10 @@ module Kitchen
       end
 
       def remote_box_archive(source, state, &checkpoint)
+        cache = Cache.new(config[:box_cache])
+        cache.validate_root
         reference = state[:box_cache_lease]
-        if reference
-          cache_root = Cache.new(config[:box_cache]).root
-          check_box_lease!(reference, root: cache_root, url_fingerprint: source.fingerprint)
-        end
+        check_box_lease!(reference, root: cache.root, url_fingerprint: source.fingerprint) if reference
 
         source.with_entry(reference && reference[:digest]) do |entry|
           fetch_box(source, entry, state, fingerprint: source.fingerprint, &checkpoint)

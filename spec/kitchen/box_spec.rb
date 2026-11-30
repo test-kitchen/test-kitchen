@@ -279,6 +279,16 @@ describe "remote box archives" do
     _(error.message).must_match(/either driver.box or driver.box_url/)
   end
 
+  it "rejects an invalid cache root before an unpinned URL download" do
+    File.write(@cache.root, "not a directory")
+    driver = url_driver(box_url: "http://127.0.0.1:1/archive.box")
+
+    error = assert_raises(Kitchen::ActionFailed) { driver.validate_remote_box_source("utm") }
+    _(error.message).must_match(/Invalid box cache directory/)
+    error = assert_raises(Kitchen::ActionFailed) { driver.box_source("utm", {}) { flunk "Unexpected checkpoint" } }
+    _(error.message).must_match(/Invalid box cache directory/)
+  end
+
   it "verifies a redirected archive in doctor and leaves the cache untouched" do
     requests = serve("302 Found\r\nLocation: /download.box\r\nContent-Length: 0\r\n\r\n",
       "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|

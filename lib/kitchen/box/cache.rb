@@ -24,6 +24,12 @@ module Kitchen
         @root = File.expand_path(path || ENV[ENV_KEY] || "~/.cache/test-kitchen/boxes")
       end
 
+      def validate_root
+        if File.symlink?(root) || (File.exist?(root) && !File.directory?(root))
+          raise UserError, "Invalid box cache directory: #{root}"
+        end
+      end
+
       def validate_destination(catalog, entry)
         validate_location(entry_path(entry.fetch("sha256")), catalog.directory)
       rescue SystemCallError, IOError => e
@@ -92,11 +98,11 @@ module Kitchen
       private
 
       def validate_location(directory, source_directory)
-        actual_root = physical_path(root)
-        destination = physical_path(directory)
-        raise UserError, "Invalid box cache directory: #{root}" if File.symlink?(root)
+        validate_root
         return unless source_directory
 
+        actual_root = physical_path(root)
+        destination = physical_path(directory)
         if within_directory?(actual_root, source_directory) || within_directory?(destination, source_directory) ||
             within_directory?(source_directory, destination)
           raise UserError, "Keep the local box cache outside the manifest directory"
