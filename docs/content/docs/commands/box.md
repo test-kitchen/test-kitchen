@@ -37,6 +37,22 @@ Cache location defaults to
 `~/.cache/test-kitchen/boxes`. Set `KITCHEN_BOX_CACHE` or the supporting
 driver's `box_cache` setting to override it.
 
+Driver authors can include `Kitchen::Box::Source` from `kitchen/box/source`
+and call `validate_catalog_box(provider)` from driver doctor for catalog
+selectors. This checks the selection and cache destination, plus readability
+and size for local catalog files. It creates no lease and skips remote I/O.
+Drivers still handle their own validation for direct local paths.
+
+Drivers can publish a package with `Kitchen::Box::Package` from
+`kitchen/box/package`. Pass the destination, provider and exported VM architecture
+(for example, `arm64` or `amd64`), then call `publish(runner: method(:command))`.
+In the block, export and validate the VM payload in the supplied staging
+directory and return the top-level names to archive. Kitchen writes
+`metadata.json`, publishes the archive without replacing an existing file, and
+removes the staging directory.
+A driver can pass a `before_publish:` callable to recheck the source VM after
+archiving and before the archive becomes visible.
+
 ```sh
 kitchen box prune --dry-run
 kitchen box prune --dry-run --cache /path/to/local/cache --json

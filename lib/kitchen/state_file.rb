@@ -16,6 +16,7 @@
 # limitations under the License.
 
 autoload :YAML, "yaml"
+require "tempfile" unless defined?(Tempfile)
 
 module Kitchen
   # Exception class for any exceptions raised when reading and parsing a state
@@ -61,9 +62,31 @@ module Kitchen
       File.open(file_name, "wb") { |f| f.write(serialized_string) }
     end
 
+    # Replaces managed VM state without truncating the previous checkpoint.
+    def write_atomically(state)
+      dir = File.dirname(file_name)
+      serialized_string = serialize_hash(Util.stringified_hash(state))
+      FileUtils.mkdir_p(dir) unless File.directory?(dir)
+
+      Tempfile.create(".kitchen-state", dir) do |file|
+        file.binmode
+        file.write(serialized_string)
+        file.fsync
+        file.close
+        File.rename(file.path, file_name)
+      end
+    end
+
     # Destroys a state file on disk if it exists.
     def destroy
       FileUtils.rm_f(file_name) if File.exist?(file_name)
+    end
+
+    # Removes managed VM state, surfacing failures that would prevent cleanup.
+    def destroy!
+      File.unlink(file_name)
+    rescue Errno::ENOENT
+      nil
     end
 
     # Returns a Hash of configuration and other useful diagnostic information.

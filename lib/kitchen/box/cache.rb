@@ -31,7 +31,9 @@ module Kitchen
       end
 
       def validate_destination(catalog, entry)
-        validate_location(entry_path(entry.fetch("sha256")), catalog.directory)
+        directory = entry_path(entry.fetch("sha256"))
+        validate_location(directory, catalog.directory)
+        [root, directory, File.join(directory, "leases")].each { |path| existing_directory?(path) }
       rescue SystemCallError, IOError => e
         raise UserError, "Cannot inspect box cache destination in #{root}: #{e.message}"
       end

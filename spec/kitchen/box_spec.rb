@@ -549,7 +549,7 @@ describe Kitchen::Box::Source do
   let(:driver_class) do
     Struct.new(:config) do
       include Kitchen::Box::Source
-      public :box_source, :release_box_source
+      public :box_source, :release_box_source, :validate_catalog_box
     end
   end
 
@@ -584,9 +584,38 @@ describe Kitchen::Box::Source do
 
       error = assert_raises(Kitchen::ActionFailed) { driver.box_source("parallels", state) { flunk "Unexpected checkpoint" } }
       _(error.message).must_match(/outside the manifest directory/)
+      _(assert_raises(Kitchen::ActionFailed) { driver.validate_catalog_box("parallels") }.message).must_equal error.message
       driver.release_box_source(state)
       _(state).must_be_empty
       _(Dir.children(source).sort).must_equal %w{manifest.json ubuntu.box}
+    end
+  end
+
+  it "validates remote catalog selections without a request or cache write" do
+    Dir.mktmpdir do |directory|
+      box = { name: "bento/ubuntu-24.04", version: "202510.26.0" }
+      source = File.join(directory, "source")
+      Dir.mkdir(source)
+      manifest = File.join(source, "manifest.json")
+      cache = File.join(directory, "cache")
+      File.write(manifest, JSON.generate([box.transform_keys(&:to_s).merge(
+        "provider" => "parallels", "architecture" => Kitchen::Box::Catalog.host_architecture,
+        "url" => "https://example.invalid/archive.box?token=private", "bytes" => 3,
+        "sha256" => Digest::SHA256.hexdigest("box")
+      )]))
+      driver = driver_class.new({ box: box, kitchen_root: directory, box_cache: cache })
+      Net::HTTP.expects(:new).never
+
+      with_env("KITCHEN_BOX_MANIFEST" => "source/manifest.json") do
+        _(driver.validate_catalog_box("parallels")).must_be_nil
+        _(assert_raises(Kitchen::ActionFailed) { driver.validate_catalog_box("virtualbox") }.message).must_match(/No box matches/)
+        File.write(cache, "not a directory")
+        error = assert_raises(Kitchen::ActionFailed) { driver.validate_catalog_box("parallels") }
+        _(error.message).must_include "Invalid box cache directory"
+        _(File.read(cache)).must_equal "not a directory"
+        File.unlink(cache)
+      end
+      refute File.exist?(cache)
     end
   end
 
@@ -610,12 +639,15 @@ describe Kitchen::Box::Source do
       })
       state = {}
 
+      _(driver.validate_catalog_box("parallels")).must_be_nil
+      refute File.exist?(cache.root)
       path = driver.box_source("parallels", state) do
         _(state.fetch(:box_cache_lease).fetch(:digest)).must_equal entry.fetch("sha256")
         refute File.exist?(cache.root)
       end
       _(cache.prune_plan.fetch(:protected).first.fetch(:path)).must_equal path
       File.unlink(archive)
+      _(assert_raises(Kitchen::ActionFailed) { driver.validate_catalog_box("parallels") }.message).must_match(/Cannot read box/)
       _(driver.box_source("parallels", state) { flunk "Unexpected checkpoint" }).must_equal path
 
       driver.config[:box_cache] = File.join(directory, "another-cache")

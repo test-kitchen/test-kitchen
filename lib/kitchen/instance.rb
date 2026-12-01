@@ -21,6 +21,7 @@ require "securerandom" unless defined?(SecureRandom)
 require "time" unless defined?(Time.zone_offset)
 
 require_relative "logging"
+require_relative "managed_vm_lifecycle"
 
 module Kitchen
   # An instance of a suite running on a platform. A created instance may be a
@@ -210,7 +211,7 @@ module Kitchen
     # @see Kitchen::LoginCommand
     # @see Transport::Base::Connection#login_command
     def login
-      state = state_file.read
+      state = guest_state(:login)
       if state[:last_action].nil?
         raise UserError, "Instance #{to_str} has not yet been created"
       end
@@ -226,7 +227,7 @@ module Kitchen
     #
     # @param command [String] a command string to execute
     def remote_exec(command)
-      transport.connection(state_file.read) do |conn|
+      transport.connection(guest_state(:exec)) do |conn|
         conn.execute(command)
       end
     end
@@ -430,13 +431,42 @@ module Kitchen
     # @return [self] this instance, used to chain actions
     # @api private
     def transition_to(desired)
-      result = nil
-      FSM.actions(last_action, desired).each do |transition|
-        @lifecycle_hooks.run_with_hooks(transition, state_file) do
-          result = send("#{transition}_action")
-        end
+      adapter = driver.managed_vm_adapter if driver.respond_to?(:managed_vm_adapter)
+      supports_lock = driver.respond_to?(:with_instance_lifecycle)
+      if adapter && (!supports_lock || driver.method(:with_instance_lifecycle).owner == Driver::Base)
+        raise ClientError, "The managed VM driver for #{name} must supply an instance lifecycle lock."
       end
-      result
+
+      lifecycle = proc do
+        result = nil
+        state = state_file.read
+        ManagedVMLifecycle.validate_owner!(state, adapter ? driver.class.name : nil)
+        FSM.actions(state[:last_action], desired).each do |transition|
+          @lifecycle_hooks.run_with_hooks(transition, state_file) do
+            result = adapter ? send("#{transition}_action", adapter) : send("#{transition}_action")
+          end
+        end
+        result
+      end
+      supports_lock ? driver.with_instance_lifecycle(&lifecycle) : lifecycle.call
+    rescue ManagedVMLifecycle::StateUnchanged => e
+      raise ManagedVMFailure, ManagedVMLifecycle.failure_message(desired, name, e)
+    end
+
+    def guest_state(action)
+      state = state_file.read
+      validate_guest_access!(state)
+      state
+    rescue ManagedVMLifecycle::StateUnchanged => e
+      raise ManagedVMFailure, ManagedVMLifecycle.failure_message(action, name, e)
+    end
+
+    def validate_guest_access!(state)
+      return unless ManagedVMLifecycle.records(state)
+
+      adapter = driver.managed_vm_adapter if driver.respond_to?(:managed_vm_adapter)
+      ManagedVMLifecycle.validate_owner!(state, adapter ? driver.class.name : nil)
+      ManagedVMLifecycle.validate_guest!(state, name)
     end
 
     # Perform the create action.
@@ -444,8 +474,8 @@ module Kitchen
     # @see Driver::Base#create
     # @return [self] this instance, used to chain actions
     # @api private
-    def create_action
-      perform_action(:create, "Creating")
+    def create_action(adapter = nil)
+      perform_action(:create, "Creating", adapter)
     end
 
     # Perform the converge action.
@@ -453,8 +483,8 @@ module Kitchen
     # @see Provisioner::Base#call
     # @return [self] this instance, used to chain actions
     # @api private
-    def converge_action
-      elapsed = action(:converge) do |state|
+    def converge_action(adapter = nil)
+      elapsed = action(:converge, managed: !!adapter) do |state|
         banner "Converging #{to_str}..."
         provisioner.check_license
         provisioner.call(state)
@@ -470,8 +500,8 @@ module Kitchen
     # @see Driver::Base#setup
     # @return [self] this instance, used to chain actions
     # @api private
-    def setup_action
-      elapsed = action(:setup) do |state|
+    def setup_action(adapter = nil)
+      elapsed = action(:setup, managed: !!adapter) do |state|
         banner "Setting up #{to_str}..."
       end
       with_current_action_metadata(:setup) do
@@ -485,8 +515,8 @@ module Kitchen
     # @see Driver::Base#verify
     # @return [self] this instance, used to chain actions
     # @api private
-    def verify_action
-      elapsed = action(:verify) do |state|
+    def verify_action(adapter = nil)
+      elapsed = action(:verify, managed: !!adapter) do |state|
         banner "Verifying #{to_str}..."
         verifier.call(state)
       end
@@ -501,8 +531,8 @@ module Kitchen
     # @see Driver::Base#destroy
     # @return [self] this instance, used to chain actions
     # @api private
-    def destroy_action
-      perform_action(:destroy, "Destroying") { state_file.destroy }
+    def destroy_action(adapter = nil)
+      perform_action(:destroy, "Destroying", adapter) { state_file.destroy unless adapter }
     end
 
     # Perform an arbitrary action and provide useful logging.
@@ -513,10 +543,14 @@ module Kitchen
     # @yield perform optional work just after action has completed
     # @return [self] this instance, used to chain actions
     # @api private
-    def perform_action(verb, output_verb)
-      elapsed = action(verb) do |state|
+    def perform_action(verb, output_verb, adapter = nil)
+      elapsed = action(verb, managed: !adapter.nil?) do |state|
         banner "#{output_verb} #{to_str}..."
-        driver.public_send(verb, state)
+        if adapter
+          ManagedVMLifecycle.new(adapter, state_file, driver.class.name, name).public_send(verb, state)
+        else
+          driver.public_send(verb, state)
+        end
       end
       with_current_action_metadata(verb) do
         info("Finished #{output_verb.downcase} #{to_str}" \
@@ -545,8 +579,8 @@ module Kitchen
     #   bug exists in a driver, provisioner, or core, a transient IO error
     #   occurred, etc.
     # @api private
-    def action(what, &block)
-      action_runner.call(what, &block)
+    def action(what, managed: false, &block)
+      action_runner.call(what, managed:, &block)
     end
 
     # Writes a high level message for logging and/or output.
@@ -620,6 +654,7 @@ module Kitchen
     def transport_probe(state)
       return not_created_transport_probe if state[:last_action].nil?
 
+      validate_guest_access!(state)
       transport.connection(state, &:wait_until_ready)
       {
         reachable: true,
@@ -669,7 +704,7 @@ module Kitchen
       # @raise [ActionFailed] if the state file could not be read or the action
       #   did not complete
       # @api private
-      def call(what, &block)
+      def call(what, managed: false, &block)
         state = nil
         begin
           state = state_file.read
@@ -687,8 +722,16 @@ module Kitchen
           instance_session_id: session_id,
           kitchen_run_id: Kitchen.run_id
         ) do
+          ManagedVMLifecycle.validate_owner!(state, managed ? instance.driver.class.name : nil)
+          unless %i{create destroy}.include?(what)
+            ManagedVMLifecycle.validate_guest!(state, instance.name)
+          end
           elapsed = Benchmark.measure do
             synchronize_or_call(what, state, &block)
+          end
+          if managed && what == :destroy
+            remove_managed_state
+            skip_write = true
           end
           record_attempt(state, what, action_id, session_id)
           state[:last_action] = what.to_s
@@ -698,9 +741,13 @@ module Kitchen
           log_failure(what, e)
           record_attempt(state, what, action_id, session_id)
           state[:last_error] = e.class.name
+          skip_write = e.is_a?(ManagedVMLifecycle::StateUnchanged)
+          if skip_write || (managed && %i{create destroy}.include?(what))
+            raise ManagedVMFailure, ManagedVMLifecycle.failure_message(what, instance.name, e)
+          end
+
           raise(InstanceFailure, failure_message(what) +
-            "  Please see .kitchen/logs/#{instance.name}.log for more details",
-            e.backtrace)
+            "  Please see .kitchen/logs/#{instance.name}.log for more details", e.backtrace)
         rescue ::StandardError => e
           log_failure(what, e)
           record_attempt(state, what, action_id, session_id)
@@ -708,13 +755,31 @@ module Kitchen
           raise ActionFailed,
             "Failed to complete ##{what} action: [#{e.message}]", e.backtrace
         ensure
-          state_file.write(state)
+          persist_state(state, what, managed) unless skip_write
         end
       end
 
       private
 
       attr_reader :instance, :state_file
+
+      def remove_managed_state
+        state_file.destroy!
+      rescue SystemCallError => e
+        raise ManagedVMLifecycle::StateUnchanged, "Kitchen could not clear saved state. " \
+          "Check permissions for #{state_file.path}. (#{e.message})"
+      end
+
+      def persist_state(state, what, managed)
+        return state_file.write(state) unless managed || ManagedVMLifecycle.records(state)
+
+        state_file.write_atomically(state)
+      rescue SystemCallError, IOError => e
+        raise unless managed || ManagedVMLifecycle.records(state)
+
+        failure = "Could not save VM progress. Check permissions and free space for #{state_file.path}. (#{e.message})"
+        raise ManagedVMFailure, ManagedVMLifecycle.failure_message(what, instance.name, failure)
+      end
 
       def synchronize_or_call(what, state)
         plugin_class = plugin_class_for_action(what)

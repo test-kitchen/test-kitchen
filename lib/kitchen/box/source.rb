@@ -38,15 +38,8 @@ module Kitchen
           return File.expand_path(box, config[:kitchen_root])
         end
 
-        unless box.is_a?(Hash) && %i{name version}.all? { |key| box[key].is_a?(String) && !box[key].empty? }
-          raise ActionFailed, "Set driver.box to a local path or a map with name and an exact version"
-        end
-
-        manifest = config[:box_manifest] || ENV[Catalog::ENV_KEY]
-        manifest = File.expand_path(manifest, config[:kitchen_root]) unless manifest.to_s.empty?
-        source = Catalog.new(manifest)
-        entry = source.find(name: box[:name], version: box[:version], provider: provider)
-        fetch_box(source, entry, state, &checkpoint)
+        source, entry, cache = catalog_box(provider)
+        fetch_box(cache, source, entry, state, &checkpoint)
       rescue UserError => e
         raise ActionFailed, e.message
       end
@@ -67,12 +60,11 @@ module Kitchen
         check_box_lease!(reference, root: cache.root, url_fingerprint: source.fingerprint) if reference
 
         source.with_entry(reference && reference[:digest]) do |entry|
-          fetch_box(source, entry, state, fingerprint: source.fingerprint, &checkpoint)
+          fetch_box(cache, source, entry, state, fingerprint: source.fingerprint, &checkpoint)
         end
       end
 
-      def fetch_box(source, entry, state, fingerprint: nil)
-        cache = Cache.new(config[:box_cache])
+      def fetch_box(cache, source, entry, state, fingerprint: nil)
         reference = state[:box_cache_lease]
         if reference
           check_box_lease!(reference, root: cache.root, digest: entry.fetch("sha256"), url_fingerprint: fingerprint)
@@ -94,6 +86,16 @@ module Kitchen
         raise ActionFailed, BOX_SOURCE_CHANGED
       end
 
+      # Driver doctor checks a catalog selection without acquiring a lease or downloading an archive.
+      def validate_catalog_box(provider)
+        source, entry, cache = catalog_box(provider)
+        cache.validate_destination(source, entry)
+        source.verify(entry) if entry.key?("file")
+        nil
+      rescue UserError => e
+        raise ActionFailed, e.message
+      end
+
       def release_box_source(state)
         reference = state[:box_cache_lease]
         return unless reference
@@ -102,6 +104,19 @@ module Kitchen
         state.delete(:box_cache_lease)
       rescue UserError => e
         raise ActionFailed, e.message
+      end
+
+      def catalog_box(provider)
+        box = config[:box]
+        unless box.is_a?(Hash) && %i{name version}.all? { |key| box[key].is_a?(String) && !box[key].empty? }
+          raise ActionFailed, "Set driver.box to a local path or a map with name and an exact version"
+        end
+
+        manifest = config[:box_manifest] || ENV[Catalog::ENV_KEY]
+        manifest = File.expand_path(manifest, config[:kitchen_root]) unless manifest.to_s.empty?
+        source = Catalog.new(manifest)
+        entry = source.find(name: box[:name], version: box[:version], provider: provider)
+        [source, entry, Cache.new(config[:box_cache])]
       end
     end
   end

@@ -42,6 +42,8 @@ module Kitchen
     # @return [Array<String>] a formatted message
     def self.formatted_trace(exception, title = "Exception")
       arr = formatted_exception(exception, title).dup
+      return arr if exception.is_a?(ManagedVMFailure)
+
       arr += formatted_backtrace(exception)
 
       if exception.respond_to?(:original) && exception.original
@@ -154,6 +156,9 @@ module Kitchen
   # Exception class capturing what caused an instance to die.
   class InstanceFailure < TransientFailure; end
 
+  # An expected managed VM failure with an operator-facing recovery instruction.
+  class ManagedVMFailure < InstanceFailure; end
+
   # Yields to a code block in order to consistently emit a useful crash/error
   # message and exit appropriately. There are two primary failure conditions:
   # an expected instance failure, and any other unexpected failures.
@@ -244,6 +249,11 @@ module Kitchen
   # @api private
   def self.handle_instance_failure(e)
     stderr_log(e.message.split(/\s{2,}/))
+    if e.is_a?(ManagedVMFailure)
+      file_log(:error, e.message)
+      return
+    end
+
     stderr_log(Error.formatted_exception(e.original))
     file_log(:error, e.message.split(/\s{2,}/).first)
     debug_log(Error.formatted_trace(e))
@@ -256,6 +266,11 @@ module Kitchen
   # @api private
   def self.handle_error(e)
     stderr_log(Error.formatted_exception(e))
+    if e.original.is_a?(Array) && !e.original.empty? && e.original.all?(ManagedVMFailure)
+      file_log(:error, e.message)
+      return
+    end
+
     stderr_log("Please see .kitchen/logs/kitchen.log for more details")
     stderr_log("Also try running `kitchen diagnose --all` for configuration\n")
     file_log(:error, Error.formatted_trace(e))
