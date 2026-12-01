@@ -12,6 +12,9 @@ module Kitchen
       #
       # @return [void]
       def run
+        state = state_file.read
+        return unless guest_available?(state, $ERROR_INFO)
+
         # Check if we're in a state that makes sense to even try.
         unless instance.last_action
           if hook[:skippable]
@@ -23,9 +26,6 @@ module Kitchen
         end
 
         begin
-          state = state_file.read
-          return unless guest_available?(state, $ERROR_INFO)
-
           conn = instance.transport.connection(state)
           conn.execute(command)
         rescue Kitchen::Transport::TransportFailed => e

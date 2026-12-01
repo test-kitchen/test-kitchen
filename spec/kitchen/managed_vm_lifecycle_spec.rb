@@ -354,6 +354,29 @@ describe Kitchen::ManagedVMLifecycle do
     assert_raises(Kitchen::ManagedVMFailure) { target.remote_exec("hostname") }
   end
 
+  it "withdraws guest readiness before a destroy with inconclusive ownership" do
+    @adapter.create_result = @adapter.lookup_result = "stable-id"
+    target = instance(hooks: { finally_destroy: [{ remote: "hostname" }] })
+    target.create
+    @adapter.lookup_result = "different-id"
+    target.transport.expects(:connection).never
+
+    error = assert_raises(Kitchen::ManagedVMFailure) { target.destroy }
+    _(error.message).must_include "did not confirm which VM"
+    _(@state_file.read.dig(:managed_vm, :current, :ready)).must_equal false
+    assert_raises(Kitchen::ManagedVMFailure) { target.remote_exec("hostname") }
+  end
+
+  it "preserves a failed first create through a required remote finally hook" do
+    @adapter.prepare_error = "Cannot prepare the VM."
+    target = instance(hooks: { finally_create: [{ remote: "hostname" }] })
+    target.transport.expects(:connection).never
+
+    error = assert_raises(Kitchen::ManagedVMFailure) { target.create }
+    _(error.message).must_include "Cannot prepare the VM."
+    _(error.message).must_include "kitchen create default-ubuntu"
+  end
+
   it "does not connect through a remote finally hook or status probe after deletion" do
     @adapter.create_result = @adapter.lookup_result = "stable-id"
     target = instance(hooks: { finally_destroy: [{ remote: "hostname" }] })
