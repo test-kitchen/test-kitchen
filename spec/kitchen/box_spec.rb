@@ -538,6 +538,11 @@ describe Kitchen::Box::Source do
       with_env("KITCHEN_BOX_MANIFEST" => "source/manifest.json") do
         _(driver.validate_catalog_box("parallels")).must_be_nil
         _(assert_raises(Kitchen::ActionFailed) { driver.validate_catalog_box("virtualbox") }.message).must_match(/No box matches/)
+        File.write(cache, "not a directory")
+        error = assert_raises(Kitchen::ActionFailed) { driver.validate_catalog_box("parallels") }
+        _(error.message).must_include "Invalid box cache directory"
+        _(File.read(cache)).must_equal "not a directory"
+        File.unlink(cache)
       end
       refute File.exist?(cache)
     end
