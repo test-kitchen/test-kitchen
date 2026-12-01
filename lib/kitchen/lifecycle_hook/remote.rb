@@ -1,5 +1,7 @@
 require_relative "base"
 require_relative "../errors"
+require_relative "../managed_vm_lifecycle"
+require "English"
 
 module Kitchen
   class LifecycleHook
@@ -10,6 +12,9 @@ module Kitchen
       #
       # @return [void]
       def run
+        state = state_file.read
+        return unless guest_available?(state, $ERROR_INFO)
+
         # Check if we're in a state that makes sense to even try.
         unless instance.last_action
           if hook[:skippable]
@@ -21,7 +26,7 @@ module Kitchen
         end
 
         begin
-          conn = instance.transport.connection(state_file.read)
+          conn = instance.transport.connection(state)
           conn.execute(command)
         rescue Kitchen::Transport::TransportFailed => e
           if hook[:skippable] && e.message.match(/^SSH exited \(\d{1,3}\) for command: \[.+\]$/)
@@ -34,6 +39,16 @@ module Kitchen
       end
 
       private
+
+      def guest_available?(state, action_failure)
+        ManagedVMLifecycle.validate_guest!(state, instance.name) if ManagedVMLifecycle.records(state)
+        true
+      rescue ManagedVMLifecycle::StateUnchanged => e
+        raise unless hook[:skippable] || action_failure
+
+        logger.debug("Skipping remote lifecycle hook #{command.inspect}: #{e.message}")
+        false
+      end
 
       # @return [String] the command to run on the instance
       def command
