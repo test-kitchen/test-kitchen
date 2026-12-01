@@ -84,6 +84,10 @@ module Kitchen
     private
 
     def remove(record, state)
+      if record[:ready]
+        record[:ready] = false
+        checkpoint(state)
+      end
       result = lookup(record)
       unless result == :absent
         id = require_vm(result, record, :destroy)

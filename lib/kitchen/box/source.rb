@@ -13,15 +13,7 @@ module Kitchen
         box = config[:box]
         return File.expand_path(box, config[:kitchen_root]) if box.is_a?(String)
 
-        unless box.is_a?(Hash) && %i{name version}.all? { |key| box[key].is_a?(String) && !box[key].empty? }
-          raise ActionFailed, "Set driver.box to a local path or a map with name and an exact version"
-        end
-
-        manifest = config[:box_manifest] || ENV[Catalog::ENV_KEY]
-        manifest = File.expand_path(manifest, config[:kitchen_root]) unless manifest.to_s.empty?
-        source = Catalog.new(manifest)
-        entry = source.find(name: box[:name], version: box[:version], provider: provider)
-        cache = Cache.new(config[:box_cache])
+        source, entry, cache = catalog_box(provider)
         reference = state[:box_cache_lease]
         if reference && (reference[:root] != cache.root || reference[:digest] != entry.fetch("sha256"))
           raise ActionFailed, "Run kitchen destroy before changing the cached box or cache location for this instance"
@@ -38,6 +30,16 @@ module Kitchen
         raise ActionFailed, e.message
       end
 
+      # Driver doctor checks a catalog selection without acquiring a lease or downloading an archive.
+      def validate_catalog_box(provider)
+        source, entry, cache = catalog_box(provider)
+        cache.validate_destination(source, entry)
+        source.verify(entry) if entry.key?("file")
+        nil
+      rescue UserError => e
+        raise ActionFailed, e.message
+      end
+
       def release_box_source(state)
         reference = state[:box_cache_lease]
         return unless reference
@@ -46,6 +48,19 @@ module Kitchen
         state.delete(:box_cache_lease)
       rescue UserError => e
         raise ActionFailed, e.message
+      end
+
+      def catalog_box(provider)
+        box = config[:box]
+        unless box.is_a?(Hash) && %i{name version}.all? { |key| box[key].is_a?(String) && !box[key].empty? }
+          raise ActionFailed, "Set driver.box to a local path or a map with name and an exact version"
+        end
+
+        manifest = config[:box_manifest] || ENV[Catalog::ENV_KEY]
+        manifest = File.expand_path(manifest, config[:kitchen_root]) unless manifest.to_s.empty?
+        source = Catalog.new(manifest)
+        entry = source.find(name: box[:name], version: box[:version], provider: provider)
+        [source, entry, Cache.new(config[:box_cache])]
       end
     end
   end
