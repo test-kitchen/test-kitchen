@@ -15,6 +15,17 @@ describe Kitchen::Box::Package do
     FileUtils.remove_entry(@directory)
   end
 
+  it "discards an incomplete archive when the runner returns false" do
+    runner = lambda do |_command, _flags, archive, *|
+      File.write(archive, "partial archive")
+      false
+    end
+
+    error = assert_raises(Kitchen::ActionFailed) { @package.publish(runner: runner) { ["guest.utm"] } }
+    _(error.message).must_include "tar failed"
+    _(Dir.children(@directory)).must_be_empty
+  end
+
   it "publishes the staged archive with provider and architecture metadata and removes the staging directory" do
     runner = lambda do |command, flags, archive, change_directory, directory, separator, *names|
       _([command, flags, change_directory, separator]).must_equal ["/usr/bin/tar", "-cf", "-C", "--"]

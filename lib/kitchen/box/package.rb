@@ -19,6 +19,7 @@ module Kitchen
       end
 
       # The driver exports into the yielded directory and returns its top-level payload names.
+      # The runner must raise on failure or return false or an unsuccessful Process::Status.
       def publish(runner:, before_publish: nil)
         if File.exist?(@output) || File.symlink?(@output)
           raise ActionFailed, "Package already exists: #{@output}"
@@ -32,7 +33,11 @@ module Kitchen
           File.write(File.join(payload, "metadata.json"), JSON.generate(@metadata),
             mode: File::WRONLY | File::CREAT | File::EXCL)
           archive = File.join(stage, "package.box")
-          runner.call("/usr/bin/tar", "-cf", archive, "-C", payload, "--", "metadata.json", *names)
+          result = runner.call("/usr/bin/tar", "-cf", archive, "-C", payload, "--", "metadata.json", *names)
+          if result == false || (result.is_a?(Process::Status) && !result.success?)
+            raise ActionFailed, "Cannot package box #{@output}: tar failed"
+          end
+
           File.chmod(0o600, archive)
           before_publish&.call
           link_archive(archive)
