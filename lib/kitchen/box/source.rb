@@ -4,6 +4,7 @@
 require_relative "catalog"
 require_relative "cache"
 require_relative "url_source"
+require_relative "registry"
 
 module Kitchen
   module Box
@@ -116,7 +117,11 @@ module Kitchen
 
         manifest = config[:box_manifest] || ENV[Catalog::ENV_KEY]
         manifest = File.expand_path(manifest, config[:kitchen_root]) unless manifest.to_s.empty?
-        source = Catalog.new(manifest)
+        source = if box.key?(:metadata_url) || config[:box_registry]
+                   Registry.new(config[:box_registry], metadata_url: box[:metadata_url]).catalog(box[:name], provider)
+                 else
+                   Catalog.new(manifest)
+                 end
         entry = if box.key?(:version_requirement)
                   source.find_compatible(name: box[:name], requirement: box[:version_requirement], provider: provider, digest: digest)
                 else

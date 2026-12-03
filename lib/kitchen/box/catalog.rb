@@ -31,12 +31,17 @@ module Kitchen
         Gem::Version.new(value)
       end
 
-      def initialize(manifest)
+      def initialize(manifest, remote_records: nil)
         raise UserError, "Specify a box manifest with --manifest or #{ENV_KEY}" if manifest.to_s.empty?
 
-        @manifest = File.realpath(manifest)
-        @directory = File.dirname(@manifest)
-        records = JSON.parse(File.read(@manifest))
+        if remote_records
+          @manifest = manifest
+          records = remote_records
+        else
+          @manifest = File.realpath(manifest)
+          @directory = File.dirname(@manifest)
+          records = JSON.parse(File.read(@manifest))
+        end
         raise UserError, "Box manifest must contain an array: #{@manifest}" unless records.is_a?(Array)
 
         @entries = records.map.with_index(1) { |record, index| parse_entry(record, index) }
@@ -116,8 +121,8 @@ module Kitchen
       end
 
       def archive_matches?(entry, path)
-        File.file?(path) && !File.symlink?(path) && File.size(path) == entry.fetch("bytes") &&
-          Digest::SHA256.file(path).hexdigest == entry.fetch("sha256")
+        File.file?(path) && !File.symlink?(path) && (!entry["bytes"] || File.size(path) == entry["bytes"]) &&
+          File.size(path).positive? && Digest::SHA256.file(path).hexdigest == entry.fetch("sha256")
       end
 
       def stage_verified_archive(entry, destination, mismatch:)
@@ -135,7 +140,7 @@ module Kitchen
         urls = [entry.fetch("url"), *entry["mirrors"]]
         failures = []
         urls.each.with_index(1) do |url, index|
-          RemoteArchive.new(url).download(destination, bytes: entry.fetch("bytes"))
+          RemoteArchive.new(url).download(destination, bytes: entry["bytes"])
           return url if archive_matches?(entry, destination)
 
           raise UserError, mismatch
@@ -149,7 +154,7 @@ module Kitchen
 
       def parse_entry(record, index)
         unless record.is_a?(Hash) && (IDENTITY + %w{sha256}).all? { |key| record[key].is_a?(String) && !record[key].empty? } &&
-            record["bytes"].is_a?(Integer) && record["bytes"] > 0 &&
+            valid_size?(record) &&
             /\A[0-9a-f]{64}\z/i.match?(record["sha256"]) &&
             valid_archive?(record)
           raise UserError, "Invalid box manifest entry #{index} in #{@manifest}"
@@ -162,9 +167,14 @@ module Kitchen
         entry.transform_values(&:freeze).freeze
       end
 
+      def valid_size?(record)
+        bytes = record["bytes"]
+        (!directory && !record.key?("file") && bytes.nil?) || (bytes.is_a?(Integer) && bytes.positive?)
+      end
+
       def valid_archive?(record)
         if record.key?("file")
-          return false if record.key?("mirrors")
+          return false if !directory || record.key?("mirrors")
 
           record["file"].is_a?(String) && record["file"].match?(%r{\A[^/\\:\x00]+\.box\z})
         else
