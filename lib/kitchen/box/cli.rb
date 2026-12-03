@@ -58,6 +58,7 @@ module Kitchen
       option :requirement, type: :string, default: ">= 0", desc: "Compatible version range"
       option :registry, type: :string, desc: "Vagrant-compatible registry origin"
       option :metadata_url, type: :string, desc: "Explicit Vagrant box metadata URL"
+      option :registry_token_env, type: :string, desc: "Environment variable holding a registry bearer token"
       option :ca_file, type: :string, desc: "Additional CA certificates for HTTPS downloads (PEM or DER)"
       def outdated
         _, _, result = update_selection
@@ -68,6 +69,7 @@ module Kitchen
       option :requirement, type: :string, default: ">= 0", desc: "Compatible version range"
       option :registry, type: :string, desc: "Vagrant-compatible registry origin"
       option :metadata_url, type: :string, desc: "Explicit Vagrant box metadata URL"
+      option :registry_token_env, type: :string, desc: "Environment variable holding a registry bearer token"
       option :archive_mirrors, type: :array, desc: "Ordered fallback archive URLs for a registry selection"
       option :ca_file, type: :string, desc: "Additional CA certificates for HTTPS downloads (PEM or DER)"
       option :cache, type: :string, desc: "Cache directory (or KITCHEN_BOX_CACHE)"
@@ -167,6 +169,7 @@ module Kitchen
 
         unless options[:registry] || options[:metadata_url]
           raise UserError, "Set --registry or --metadata-url to use --archive-mirrors" if options[:archive_mirrors]
+          raise UserError, "Set --registry or --metadata-url to use --registry-token-env" if options[:registry_token_env]
 
           return catalog
         end
@@ -177,7 +180,7 @@ module Kitchen
         end
 
         Registry.new(options[:registry], metadata_url: options[:metadata_url], mirrors: options[:archive_mirrors],
-          ca_file: options[:ca_file]).catalog(name)
+          ca_file: options[:ca_file], token_env: options[:registry_token_env]).catalog(name)
       end
 
       def print_update(result)

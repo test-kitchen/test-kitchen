@@ -158,7 +158,7 @@ module Kitchen
       def registry_for(box)
         if box.key?(:metadata_url) || config[:box_registry]
           Registry.new(config[:box_registry], metadata_url: box[:metadata_url], mirrors: box[:mirrors],
-            ca_file: box_download_ca_file)
+            ca_file: box_download_ca_file, token_env: config[:box_registry_token_env])
         elsif !box[:mirrors].nil?
           raise UserError, "Set box_registry or box.metadata_url to use box.mirrors"
         end

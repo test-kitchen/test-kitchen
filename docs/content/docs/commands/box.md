@@ -214,3 +214,15 @@ Certificate and hostname verification still apply.
 
 Use `--ca-file PATH` with `kitchen box doctor --checksum`,
 `kitchen box outdated`, and `kitchen box update` for the same trust setting.
+
+## Authenticate to a box registry
+
+Set `driver.box_registry_token_env` to the name of an environment variable
+that holds a bearer token. This works with `box_registry` and explicit
+`box.metadata_url` selections over HTTPS. Kitchen sends the token to the
+metadata URL's origin, including archive requests and redirects to that same
+origin. Archive hosts on a different origin receive no bearer token.
+A retry using an existing verified cache lease works without the token.
+
+Use `--registry-token-env NAME` with `kitchen box outdated` or
+`kitchen box update` to use the same authentication.

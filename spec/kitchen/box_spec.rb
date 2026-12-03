@@ -220,7 +220,7 @@ describe "remote box archives" do
     FileUtils.remove_entry(@directory)
   end
 
-  def serve(*responses, tls: nil)
+  def serve(*responses, tls: nil, request_headers: nil)
     TCPServer.open("127.0.0.1", 0) do |server|
       listener = tls ? OpenSSL::SSL::SSLServer.new(server, tls) : server
       worker = Thread.new do
@@ -230,10 +230,15 @@ describe "remote box archives" do
             flunk "Expected TLS handshake rejection" if response == :rejected_tls_handshake
 
             request = client.gets
+            headers = {}
             loop do
               header = client.gets
               break if header.nil? || header == "\r\n"
+
+              key, _, value = header.partition(":")
+              headers[key.downcase] = value.strip
             end
+            request_headers << headers if request_headers
             reply = response.respond_to?(:call) ? response.call(server.addr[1]) : response
             client.write("HTTP/1.1 #{reply}")
             request.split[1]
@@ -344,6 +349,59 @@ describe "remote box archives" do
         Kitchen::Box::CLI.start(["doctor", "--manifest", @manifest, "--checksum", "--json", "--ca-file", der_file])
       end
       _(JSON.parse(output).first.fetch("checksum_verified")).must_equal true
+    end
+  end
+
+  it "authorises registry HTTPS requests but withholds the token on a cross-origin archive redirect" do
+    tls, ca_file = tls_fixture
+    registry_headers = []
+    mirror_headers = []
+    env = "KITCHEN_TEST_BOX_REGISTRY_BEARER"
+    token = "fixture-token.Value-_="
+    payload = "200 OK\r\nContent-Length: 3\r\n\r\nbox"
+
+    serve(payload, tls: tls, request_headers: mirror_headers) do |mirror_url|
+      metadata = lambda do |port|
+        provider = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture,
+                     checksum_type: "sha256", checksum: @digest, url: "https://127.0.0.1:#{port}/private.box" }
+        body = JSON.generate(name: "test/ubuntu", versions: [{ version: "2.0", providers: [provider] }])
+        "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+      end
+      same_origin_redirect = "302 Found\r\nLocation: /resolved.box\r\nContent-Length: 0\r\n\r\n"
+      redirect = "302 Found\r\nLocation: #{mirror_url}\r\nContent-Length: 0\r\n\r\n"
+      serve(metadata, same_origin_redirect, redirect, tls: tls, request_headers: registry_headers) do |url|
+        driver = url_driver(box_registry: url.delete_suffix("/archive.box"), box: { name: "test/ubuntu", version: "2.0" },
+          box_download_ca_file: ca_file, box_registry_token_env: env)
+        state = {}
+        with_env(env => token) do
+          archive = driver.box_source("utm", state) {}
+          _(File.binread(archive)).must_equal "box"
+        end
+        with_env(env => nil) { _(File.binread(driver.box_source("utm", state) {})).must_equal "box" }
+        _(state.inspect).wont_include token
+        driver.release_box_source(state)
+      end
+    end
+
+    _(registry_headers.map { |headers| headers.fetch("authorization") }).must_equal ["Bearer #{token}"] * 3
+    refute mirror_headers.first.key?("authorization")
+  end
+
+  it "reports invalid registry tokens without connecting or exposing their values" do
+    env = "KITCHEN_TEST_BOX_REGISTRY_BEARER"
+    registry = Kitchen::Box::Registry.new("https://127.0.0.1:1", token_env: env)
+    [nil, "", "secret\r\nextra", "secret=extra"].each do |token|
+      with_env(env => token) do
+        error = assert_raises(Kitchen::UserError) { registry.catalog("test/ubuntu") }
+        _(error.message).must_include "must hold a valid bearer token"
+        _(error.message).wont_include "secret"
+      end
+    end
+
+    registry = Kitchen::Box::Registry.new("http://127.0.0.1:1", token_env: env)
+    with_env(env => "fixture-token") do
+      error = assert_raises(Kitchen::UserError) { registry.catalog("test/ubuntu") }
+      _(error.message).must_include "requires HTTPS"
     end
   end
 
