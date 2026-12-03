@@ -31,19 +31,20 @@ module Kitchen
         Gem::Version.new(value)
       end
 
-      def self.for_registry(name, records, ca_file: nil)
-        new("registry metadata for #{name}", remote_records: records, ca_file: ca_file)
+      def self.for_registry(name, records, ca_file: nil, authorization: nil)
+        new("registry metadata for #{name}", remote_records: records, ca_file: ca_file, authorization: authorization)
       end
 
       def self.valid_mirrors?(mirrors)
         mirrors.is_a?(Array) && !mirrors.empty? && mirrors.all? { |url| RemoteArchive.valid_url?(url) }
       end
 
-      def initialize(manifest, remote_records: nil, ca_file: nil)
+      def initialize(manifest, remote_records: nil, ca_file: nil, authorization: nil)
         raise UserError, "Specify a box manifest with --manifest or #{ENV_KEY}" if manifest.to_s.empty?
 
         @remote = !remote_records.nil?
         @ca_file = ca_file
+        @authorization = authorization
         if @remote
           @manifest = manifest
           records = remote_records
@@ -150,7 +151,7 @@ module Kitchen
         urls = [entry.fetch("url"), *entry["mirrors"]]
         failures = []
         urls.each.with_index(1) do |url, index|
-          RemoteArchive.new(url, ca_file: @ca_file).download(destination, bytes: entry["bytes"])
+          RemoteArchive.new(url, ca_file: @ca_file, authorization: @authorization).download(destination, bytes: entry["bytes"])
           return url if archive_matches?(entry, destination)
 
           raise UserError, mismatch
