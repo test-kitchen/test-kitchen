@@ -15,8 +15,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-require "erb" unless defined?(Erb)
 require_relative "../../vendor/hash_recursive_merge"
+require_relative "../util"
 require "psych" unless defined?(Psych)
 require "yaml" unless defined?(YAML)
 
@@ -34,6 +34,16 @@ module Kitchen
     #
     # @author Fletcher Nichol <fnichol@nichol.ca>
     class YAML
+      # Use the same configuration paths for the CLI and completion.
+      def self.from_environment(**options)
+        new(
+          project_config: ENV["KITCHEN_YAML"] || ENV["KITCHEN_YML"],
+          local_config: ENV["KITCHEN_LOCAL_YAML"] || ENV["KITCHEN_LOCAL_YML"],
+          global_config: ENV["KITCHEN_GLOBAL_YAML"] || ENV["KITCHEN_GLOBAL_YML"],
+          **options
+        )
+      end
+
       # Creates a new loader that can parse and load YAML files.
       #
       # @param options [Hash] configuration for a new loader
@@ -47,6 +57,7 @@ module Kitchen
       #   through an ERB processor (default: `true`)
       # @option options [String] :process_local whether or not to process a
       #   local kitchen YAML file, if it exists (default: `true`)
+      # @option options [Boolean] :static_only reject ERB and read regular files only
       def initialize(options = {})
         @config_file =
           File.expand_path(options[:project_config] || default_config_file)
@@ -58,6 +69,7 @@ module Kitchen
         @process_erb = options.fetch(:process_erb, true)
         @process_local = options.fetch(:process_local, true)
         @process_global = options.fetch(:process_global, true)
+        @static_only = options.fetch(:static_only, false)
       end
 
       # Reads, parses, and merges YAML configuration files and returns a Hash
@@ -164,7 +176,16 @@ module Kitchen
       # @return [String] a file's contents as a string
       # @api private
       def yaml_string(file)
+        if @static_only && File.exist?(file) && !File.file?(file)
+          raise UserError, "Cannot read static Kitchen configuration from #{file}."
+        end
+
         string = read_file(file)
+        if @static_only
+          raise UserError, "Kitchen configuration contains ERB in #{file}." if string.include?("<%")
+
+          return string
+        end
 
         @process_erb ? process_erb(string, file) : string
       end
@@ -178,6 +199,8 @@ module Kitchen
       # @raise [UserError] if an ERb parsing error occurs
       # @api private
       def process_erb(string, file)
+        require "erb" unless defined?(ERB)
+
         tpl = ERB.new(string)
         tpl.filename = file
         tpl.result
