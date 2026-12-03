@@ -94,9 +94,8 @@ module Kitchen
 
       def update_selection
         current = options[:version]
-        unless current && !current.strip.empty? && Gem::Version.correct?(current)
-          raise UserError, "Specify a comparable current box version with --version"
-        end
+        parsed_current = Catalog.parse_version(current)
+        raise UserError, "Specify a comparable current box version with --version" unless parsed_current
 
         source = catalog
         architecture = options[:architecture] || Catalog.host_architecture
@@ -104,7 +103,7 @@ module Kitchen
           architecture: architecture, requirement: options[:requirement])
         newest = entry.fetch("version")
         result = { name: entry.fetch("name"), provider: entry.fetch("provider"), architecture: architecture,
-                   current_version: current, latest_version: newest, outdated: Gem::Version.new(newest) > Gem::Version.new(current) }
+                   current_version: current, latest_version: newest, outdated: Catalog.parse_version(newest) > parsed_current }
         [source, entry, result]
       end
 
@@ -116,7 +115,7 @@ module Kitchen
         elsif result.fetch(:outdated)
           puts "#{result.fetch(:name)} #{result.fetch(:current_version)} has a compatible update to #{result.fetch(:latest_version)}."
         else
-          puts "#{result.fetch(:name)} #{result.fetch(:current_version)} has no newer compatible version."
+          puts "#{result.fetch(:name)} #{result.fetch(:current_version)} has no newer compatible version (latest match: #{result.fetch(:latest_version)})."
         end
       end
 
