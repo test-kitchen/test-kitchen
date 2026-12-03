@@ -1026,6 +1026,37 @@ describe Kitchen::Instance do
       end
 
       describe "with destroy mode of always" do
+        it "records a failed outcome after a final destroy hook raises" do
+          Kitchen.stubs(:run_id).returns("test-with-failing-hook")
+          failure = IOError.new("Final destroy hook failed")
+          opts[:lifecycle_hooks] = Kitchen::LifecycleHooks.new({ post_destroy: ["check cleanup"] }, state_file)
+          Kitchen::LifecycleHook::Local.any_instance.expects(:run_command).twice.returns(nil).then.raises(failure)
+
+          assert_same failure, assert_raises(IOError) { instance.test(:always) }
+
+          events = structured_io.string.lines.map { |line| JSON.parse(line) }
+          running, failed = events.select { |event| event.key?("test_outcome") }
+          assert_equal "running", running["test_outcome"]
+          assert_equal "failed", failed["test_outcome"]
+          assert_equal "test-with-failing-hook", failed["kitchen_run_id"]
+          assert_equal "Final destroy hook failed", failed["message"]
+          assert_equal failed, events.last
+          assert_includes logger_io.string, "Finished testing"
+          refute_includes logger_io.string, failure.message
+        end
+
+        it "records success after final cleanup" do
+          Kitchen.stubs(:run_id).returns("test-with-cleanup")
+
+          instance.test(:always)
+
+          events = structured_io.string.lines.map { |line| JSON.parse(line) }
+          assert_match(/Finished destroying/, events[-2]["message"])
+          assert_equal "passed", events.last["test_outcome"]
+          assert_equal "test-with-cleanup", events.last["kitchen_run_id"]
+          refute_includes logger_io.string, "Test passed on instance"
+        end
+
         it "calls destroy at even when action fails" do
           driver.expects(:destroy)
           driver.expects(:create)

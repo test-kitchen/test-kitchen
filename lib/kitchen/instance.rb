@@ -189,17 +189,23 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def test(destroy_mode = :passing)
-      elapsed = Benchmark.measure do
-        banner "Cleaning up any prior instances of #{to_str}"
-        destroy
-        banner "Testing #{to_str}"
-        verify
-        destroy if destroy_mode == :passing
+      begin
+        elapsed = Benchmark.measure do
+          banner "Cleaning up any prior instances of #{to_str}"
+          destroy
+          logger.with_metadata(test_outcome: "running") { banner "Testing #{to_str}" }
+          verify
+          destroy if destroy_mode == :passing
+        end
+        info "Finished testing #{to_str} #{Util.duration(elapsed.real)}."
+      ensure
+        destroy if destroy_mode == :always
       end
-      info "Finished testing #{to_str} #{Util.duration(elapsed.real)}."
+      record_test_outcome("passed", :info, "Test passed on instance #{to_str}.")
       self
-    ensure
-      destroy if destroy_mode == :always
+    rescue ::StandardError => e
+      record_test_outcome("failed", :error, e.message)
+      raise
     end
 
     # Logs in to this instance by invoking a system command, provided by the
@@ -602,6 +608,15 @@ module Kitchen
 
     def action_runner
       @action_runner ||= ActionRunner.new(self, state_file)
+    end
+
+    def record_test_outcome(outcome, level, message)
+      logger.with_metadata(kitchen_run_id: Kitchen.run_id, action: "test", test_outcome: outcome) do
+        logger.structured_logdev&.public_send(level, message)
+      end
+    rescue IOError, SystemCallError
+      # The structured report must not replace the test result.
+      nil
     end
 
     def with_current_action_metadata(what)

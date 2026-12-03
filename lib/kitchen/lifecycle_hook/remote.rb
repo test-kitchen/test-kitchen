@@ -44,7 +44,8 @@ module Kitchen
         ManagedVMLifecycle.validate_guest!(state, instance.name) if ManagedVMLifecycle.records(state)
         true
       rescue ManagedVMLifecycle::StateUnchanged => e
-        raise unless hook[:skippable] || action_failure
+        # A managed guest may already be gone. Let the adapter finish teardown.
+        raise unless phase.to_sym == :destroy || hook[:skippable] || action_failure
 
         logger.debug("Skipping remote lifecycle hook #{command.inspect}: #{e.message}")
         false

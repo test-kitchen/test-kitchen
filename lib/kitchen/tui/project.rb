@@ -192,6 +192,8 @@ module Kitchen
       end
 
       def arguments(action, targets, options)
+        return [action, *options, "--exact", "--", *targets] if action == "test"
+
         [action, self.class.selector(targets), *options]
       end
 
