@@ -35,6 +35,10 @@ module Kitchen
         new("registry metadata for #{name}", remote_records: records)
       end
 
+      def self.valid_mirrors?(mirrors)
+        mirrors.is_a?(Array) && !mirrors.empty? && mirrors.all? { |url| RemoteArchive.valid_url?(url) }
+      end
+
       def initialize(manifest, remote_records: nil)
         raise UserError, "Specify a box manifest with --manifest or #{ENV_KEY}" if manifest.to_s.empty?
 
@@ -203,8 +207,7 @@ module Kitchen
       def valid_mirrors?(record)
         return true unless record.key?("mirrors")
 
-        mirrors = record["mirrors"]
-        mirrors.is_a?(Array) && !mirrors.empty? && mirrors.all? { |url| RemoteArchive.valid_url?(url) }
+        self.class.valid_mirrors?(record["mirrors"])
       end
     end
   end

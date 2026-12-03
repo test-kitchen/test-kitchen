@@ -66,6 +66,7 @@ module Kitchen
       option :requirement, type: :string, default: ">= 0", desc: "Compatible version range"
       option :registry, type: :string, desc: "Vagrant-compatible registry origin"
       option :metadata_url, type: :string, desc: "Explicit Vagrant box metadata URL"
+      option :archive_mirrors, type: :array, desc: "Ordered fallback archive URLs for a registry selection"
       option :cache, type: :string, desc: "Cache directory (or KITCHEN_BOX_CACHE)"
       def update
         source, entry, result = update_selection
@@ -161,14 +162,18 @@ module Kitchen
         sources = options.values_at(:manifest, :registry, :metadata_url).compact
         raise UserError, "Choose one of --manifest, --registry or --metadata-url" if sources.size > 1
 
-        return catalog unless options[:registry] || options[:metadata_url]
+        unless options[:registry] || options[:metadata_url]
+          raise UserError, "Set --registry or --metadata-url to use --archive-mirrors" if options[:archive_mirrors]
+
+          return catalog
+        end
 
         name = options[:name]
         unless name.is_a?(String) && !name.empty? && options[:provider].is_a?(String) && !options[:provider].empty?
           raise UserError, "Specify --name and --provider for a registry box"
         end
 
-        Registry.new(options[:registry], metadata_url: options[:metadata_url]).catalog(name)
+        Registry.new(options[:registry], metadata_url: options[:metadata_url], mirrors: options[:archive_mirrors]).catalog(name)
       end
 
       def print_update(result)
