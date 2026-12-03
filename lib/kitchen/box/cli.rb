@@ -105,6 +105,26 @@ module Kitchen
         print_pruned(cache, cache.prune(sha256: sha256, manifest: manifest_path, **filters))
       end
 
+      desc "cached", "List locally cached boxes and their catalogue identities"
+      option :cache, type: :string, desc: "Cache directory (or KITCHEN_BOX_CACHE)"
+      def cached
+        cache = Cache.new(options[:cache])
+        entries = cache.inventory(**filters)
+        if options[:json]
+          puts JSON.pretty_generate(entries)
+        else
+          rows = entries.map { |entry| entry.values_at(:name, :version, :provider, :architecture, :sha256, :bytes) }
+          print_table([%w{Name Version Provider Architecture SHA-256 Bytes}, *rows])
+        end
+      end
+
+      desc "repackage SHA256 OUTPUT", "Publish a verified copy of a cached box archive"
+      option :cache, type: :string, desc: "Cache directory (or KITCHEN_BOX_CACHE)"
+      def repackage(sha256, output)
+        destination = Cache.new(options[:cache]).repackage(sha256, output)
+        puts(options[:json] ? JSON.pretty_generate(path: destination, sha256: sha256) : "Repackaged box at #{destination}")
+      end
+
       private
 
       def print_pruned(cache, result)
