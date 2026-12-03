@@ -97,3 +97,18 @@ before discarding the instance state so the driver can release its lease.
 List, doctor and prune support `--json` and can filter by `--name`, `--version`,
 `--provider` or `--architecture`. Prune reads only the cache and never needs
 the source manifest.
+
+
+Use `kitchen box cached` to list cached catalogue identities offline.
+It supports the same identity filters as `box list` and includes each
+archive's SHA-256. To produce a standalone `.box` from a cached digest:
+
+```sh
+kitchen box cached --provider utm --json
+kitchen box repackage SHA256 /path/to/exported.box
+```
+
+Repackage verifies the copied archive's checksum, preserves the original
+provider payload and metadata, and publishes a private file without
+overwriting an existing destination. Choose a destination outside the cache.
+Neither command contacts the catalogue.
