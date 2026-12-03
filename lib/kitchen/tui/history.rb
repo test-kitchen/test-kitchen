@@ -7,7 +7,7 @@ module Kitchen
   class TUI
     # Reads the NDJSON that Kitchen already writes, keeping invocation and VM IDs separate.
     class History
-      Event = Data.define(:time, :phase, :level, :message, :action_id)
+      Event = Data.define(:time, :phase, :level, :message, :action_id, :test_outcome)
 
       class Run
         attr_reader :id, :events, :phases, :failure, :timings
@@ -27,13 +27,15 @@ module Kitchen
           @initial_cleanup = true if event.message == "Cleaning up any prior instances of <#{@instance}>"
           @initial_cleanup = false if event.message == "Testing <#{@instance}>"
           record_phase(event) unless event.phase.empty?
+          @test_outcome = event.test_outcome if %w{running passed failed}.include?(event.test_outcome)
+          @failure ||= @events.size if event.test_outcome == "failed"
           @finished ||= event.message.start_with?("Finished testing <#{@instance}> ")
           @events << event
         end
 
         def status
           return "Failed" if failure
-          return "Passed" if @finished
+          return "Passed" if @test_outcome == "passed" || (@test_outcome.nil? && @finished)
 
           "Recorded"
         end
@@ -161,7 +163,7 @@ module Kitchen
         id = TUI.clean(id)
         event = Event.new(
           TUI.inline(data["timestamp"]), TUI.inline(data["action"]), TUI.inline(data["level"]),
-          TUI.clean(data["message"]), TUI.inline(data["action_id"])
+          TUI.clean(data["message"]), TUI.inline(data["action_id"]), data["test_outcome"]
         )
         runs = (@runs[instance] ||= {})
         (runs[id] ||= Run.new(id, instance)).append(event)
