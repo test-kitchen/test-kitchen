@@ -688,11 +688,22 @@ describe Kitchen::Box::Cache do
     _(@cache.prune_plan.fetch(:removable)).must_be_empty
   end
 
-  it "does not publish a downloaded archive until its identity is durable" do
+  it "does not publish a downloaded archive until its identity is recorded" do
     digest = @entry.fetch("sha256")
     @cache.define_singleton_method(:remember_identity) { |*| raise IOError, "fixture interruption" }
     assert_raises(Kitchen::UserError) { @cache.fetch(@catalog, @entry, SecureRandom.uuid) }
     refute File.exist?(File.join(@cache.root, digest, "archive.box"))
+  end
+
+  it "does not publish a new lease for an existing archive before recording its identity" do
+    @cache.prefetch(@catalog, @entry)
+    digest = @entry.fetch("sha256")
+    token = SecureRandom.uuid
+    second_entry = @entry.merge("name" => "renamed/ubuntu-24.04")
+    @cache.define_singleton_method(:remember_identity) { |*| raise IOError, "fixture interruption" }
+
+    assert_raises(Kitchen::UserError) { @cache.fetch(@catalog, second_entry, token) }
+    _(@cache.verified_leased_archive(digest, token)).must_be_nil
   end
 
   it "restores a damaged cache copy from the verified source" do

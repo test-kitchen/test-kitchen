@@ -58,13 +58,13 @@ module Kitchen
         with_lock(directory) do
           leases = File.join(directory, "leases")
           create_directory(leases)
-          create_lease(File.join(leases, token)) if token
           archive = File.join(directory, "archive.box")
           if catalog.archive_matches?(entry, archive)
             remember_identity(directory, entry)
           else
             populate(directory, catalog, entry)
           end
+          create_lease(File.join(leases, token)) if token
           archive
         end
       rescue SystemCallError, IOError => e

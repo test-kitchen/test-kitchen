@@ -90,8 +90,10 @@ module Kitchen
         entry = select_catalog_entry(source, box, provider, reference && reference[:digest])
         if reference && !reference[:url_fingerprint]
           check_box_lease!(reference, digest: entry.fetch("sha256"))
+          path = cache.fetch(source, entry, reference.fetch(:token))
           reference[:url_fingerprint] = fingerprint
           checkpoint.call
+          return path
         end
         fetch_box(cache, source, entry, state, fingerprint: fingerprint, &checkpoint)
       end
