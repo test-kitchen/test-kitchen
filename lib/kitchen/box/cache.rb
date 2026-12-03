@@ -86,9 +86,9 @@ module Kitchen
 
         File.open(lock, "rb") do |file|
           file.flock(File::LOCK_SH)
-          return unless same_cache_entry?(directory, file, lock) && existing_directory?(leases)
-          return unless regular_file?(File.join(leases, token)) && regular_file?(archive)
-          return unless File.size(archive).positive? && Digest::SHA256.file(archive).hexdigest == digest
+          next unless same_cache_entry?(directory, file, lock) && existing_directory?(leases)
+          next unless regular_file?(File.join(leases, token)) && regular_file?(archive)
+          next unless File.size(archive) > 0 && Digest::SHA256.file(archive).hexdigest == digest
 
           archive
         end
@@ -207,6 +207,7 @@ module Kitchen
                 within_directory?(File.realpath(output_directory), physical_path(root))
               raise UserError, "Repackage output directory changed before publication"
             end
+
             File.link(copy, destination)
           end
         end
@@ -232,12 +233,13 @@ module Kitchen
       end
 
       def validate_cleanup_location(manifest)
-        source = begin
-          File.dirname(File.realpath(manifest))
-        rescue Errno::ENOENT
-          physical_path(File.dirname(manifest))
-        end
-        validate_location(root, source)
+        validate_location(root, manifest_directory(manifest))
+      end
+
+      def manifest_directory(manifest)
+        File.dirname(File.realpath(manifest))
+      rescue Errno::ENOENT
+        physical_path(File.dirname(manifest))
       end
 
       def physical_path(path)

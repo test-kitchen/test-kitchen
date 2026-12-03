@@ -69,6 +69,7 @@ module Kitchen
           if limit && remaining && remaining > limit
             raise UserError, "Remote box response exceeds the size limit"
           end
+
           File.open(destination, "wb", 0o600) do |archive|
             response.read_body do |chunk|
               if limit
