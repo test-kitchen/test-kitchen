@@ -54,6 +54,8 @@ module Kitchen
         @notice = project.login(@login) ? "Login ended" : "Login failed"
         @login = nil
       end
+    ensure
+      project.close
     end
 
     def refresh
