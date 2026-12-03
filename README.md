@@ -76,7 +76,8 @@ Run `kitchen` in a terminal to open the instance matrix. You can also run
 
 - Press **/** to filter by name, suite, platform or status. Mark targets with
   **Space**, then press **Enter** to preview the phases, concurrency and cleanup.
-- Press **L** to inspect the latest failed run. Search with **/**, jump between
+- Press **L** for the latest failure’s brief report, then **Enter** for the full
+  log at the failure. Press **B** to reopen the report. Search with **/**, jump between
   errors with **E**, or jump between phases with **P**. Use **[** and **]** to
   browse failures, **T** to follow the latest run, or **C** to compare runs.
   Scrolling pauses follow. **W** wraps long lines and **Z** hides the sidebar.
