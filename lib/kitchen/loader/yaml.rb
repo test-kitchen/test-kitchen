@@ -199,7 +199,8 @@ module Kitchen
       # @raise [UserError] if an ERb parsing error occurs
       # @api private
       def process_erb(string, file)
-        require "erb" unless defined?(ERB)
+        # Loading erb/version defines ERB before the renderer is available.
+        require "erb" # rubocop:disable Chef/Ruby/UnlessDefinedRequire
 
         tpl = ERB.new(string)
         tpl.filename = file
