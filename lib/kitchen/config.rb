@@ -68,6 +68,7 @@ module Kitchen
     #   Test Kitchen runs
     # @api private
     attr_accessor :log_overwrite
+    attr_accessor :run_record
 
     # @return [String] an absolute path to the directory containing test suites
     # @api private
@@ -273,7 +274,7 @@ module Kitchen
       name = instance_name(suite, platform)
       log_location = File.join(log_root, "#{name}.log").to_s
       structured_log_location = File.join(log_root, "#{name}.ndjson").to_s
-      Logger.new(
+      logger = Logger.new(
         stdout: STDOUT,
         color: Color::COLORS[index % Color::COLORS.size].to_sym,
         logdev: log_location,
@@ -289,6 +290,10 @@ module Kitchen
         },
         colorize: @colorize
       )
+      if run_record
+        logger.structured_logdev.event_observer = ->(_event, payload) { run_record.record(payload) }
+      end
+      logger
     end
 
     # Builds a newly configured LifecycleHooks object, for a given Suite and
