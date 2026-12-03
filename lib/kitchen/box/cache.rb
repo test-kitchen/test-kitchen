@@ -96,8 +96,10 @@ module Kitchen
         Dir.children(root).sort.each do |digest|
           next unless DIGEST.match?(digest) && (!sha256 || digest == sha256)
 
-          candidate, reason = inspect_or_remove_entry(digest, filters)
-          next unless candidate
+          rows, reason = inspect_or_remove_entry(digest, filters)
+          next unless rows
+
+          candidate = rows.first
 
           if reason
             protected << candidate.merge(reason: reason)
@@ -115,8 +117,10 @@ module Kitchen
         removed = []
         protected = plan.fetch(:protected)
         plan.fetch(:removable).each do |candidate|
-          row, reason = inspect_or_remove_entry(candidate.fetch(:sha256), filters, remove: true)
-          next unless row
+          rows, reason = inspect_or_remove_entry(candidate.fetch(:sha256), filters, remove: true)
+          next unless rows
+
+          row = rows.first
 
           if reason
             protected << row.merge(reason: reason)
@@ -135,7 +139,7 @@ module Kitchen
         Dir.children(root).sort.flat_map do |digest|
           next [] unless DIGEST.match?(digest)
 
-          inspect_or_remove_entry(digest, filters, inventory: true) || []
+          inspect_or_remove_entry(digest, filters)&.first || []
         end
       rescue SystemCallError, IOError => e
         raise UserError, "Cannot list box cache #{root}: #{e.message}"
@@ -143,8 +147,10 @@ module Kitchen
 
       def repackage(digest, output)
         directory = entry_path(digest)
-        destination = File.expand_path(output)
-        if File.symlink?(root) || within_directory?(physical_path(File.dirname(destination)), physical_path(root))
+        output_directory = File.realpath(File.dirname(output))
+        output_stat = File.stat(output_directory)
+        destination = File.join(output_directory, File.basename(output))
+        if File.symlink?(root) || within_directory?(output_directory, physical_path(root))
           raise UserError, "Repackaged archive must be outside the box cache"
         end
         raise UserError, "Package already exists: #{destination}" if File.exist?(destination) || File.symlink?(destination)
@@ -157,17 +163,22 @@ module Kitchen
 
         File.open(lock, "rb") do |file|
           file.flock(File::LOCK_SH)
-          unless !File.symlink?(root) && !File.symlink?(directory) && File.identical?(file, lock) && regular_file?(archive)
+          unless same_cache_entry?(directory, file, lock) && regular_file?(archive)
             raise UserError, "No cached archive for #{digest}"
           end
 
-          Dir.mktmpdir(".kitchen-repackage-", File.dirname(destination)) do |stage|
+          Dir.mktmpdir(".kitchen-repackage-", output_directory) do |stage|
             copy = File.join(stage, "archive.box")
             File.open(copy, File::WRONLY | File::CREAT | File::EXCL, 0o600) do |target|
               File.copy_stream(archive, target)
             end
             raise UserError, "SHA-256 mismatch for cached archive #{digest}" unless Digest::SHA256.file(copy).hexdigest == digest
 
+            current_stat = File.stat(output_directory)
+            if output_stat.dev != current_stat.dev || output_stat.ino != current_stat.ino ||
+                within_directory?(File.realpath(output_directory), physical_path(root))
+              raise UserError, "Repackage output directory changed before publication"
+            end
             File.link(copy, destination)
           end
         end
@@ -270,6 +281,10 @@ module Kitchen
         end
       end
 
+      def same_cache_entry?(directory, file, lock)
+        !File.symlink?(root) && !File.symlink?(directory) && File.identical?(file, lock)
+      end
+
       def regular_file?(path)
         File.file?(path) && !File.symlink?(path)
       end
@@ -312,7 +327,7 @@ module Kitchen
         []
       end
 
-      def inspect_or_remove_entry(digest, filters, remove: false, inventory: false)
+      def inspect_or_remove_entry(digest, filters, remove: false)
         directory = entry_path(digest)
         archive = File.join(directory, "archive.box")
         metadata = File.join(directory, "metadata.json")
@@ -332,8 +347,6 @@ module Kitchen
             { sha256: digest, name: entry["name"], version: entry["version"],
               provider: entry["provider"], architecture: entry["architecture"], path: archive, bytes: stat.size }
           end
-          next rows if inventory
-
           leases = File.join(directory, "leases")
           reason = if !locked
                      "cache operation in progress"
@@ -347,12 +360,12 @@ module Kitchen
                      "archive has another identity outside the filters"
                    end
           if remove && !reason
-            next if File.symlink?(root) || File.symlink?(directory) || !File.identical?(file, lock)
+            next unless same_cache_entry?(directory, file, lock)
 
             # Keep the entry directory and lock inode for concurrent cache writers.
             File.unlink(archive)
           end
-          [rows.first, reason]
+          [rows, reason]
         end
       rescue Errno::ENOENT
         nil
