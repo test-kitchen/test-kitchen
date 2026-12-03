@@ -27,6 +27,7 @@ The leading `destroy` is what makes `test` trustworthy: whatever was left on the
 kitchen test                       # every instance
 kitchen test default-ubuntu-2204   # one instance
 kitchen test ubuntu                # every instance matching /ubuntu/
+kitchen test --exact -- default-ubuntu-2204  # one literal name
 kitchen test -c 4                  # four at a time
 kitchen test -d never              # keep instances afterwards for debugging
 ```
@@ -36,6 +37,7 @@ kitchen test -d never              # keep instances afterwards for debugging
 | Flag | Alias | Default | Description |
 | ---- | ---- | ---- | ---- |
 | `--concurrency [N]` | `-c` | | Test matching instances concurrently. Unlimited when no number is given. |
+| `--exact` | | `false` | Treat all selectors as literal instance names. Use `--` before a name beginning with a hyphen. |
 | `--destroy STRATEGY` | `-d` | `passing` | When to destroy instances afterwards: `passing`, `always`, or `never`. |
 | `--auto-init` | | `false` | Run `kitchen init` first if the config file is missing. |
 | `--debug` | `-D` | `false` | Run the converge and verify with debugging enabled. |

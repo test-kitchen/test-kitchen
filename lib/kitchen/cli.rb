@@ -178,6 +178,9 @@ module Kitchen
       * never: instances will never be destroyed afterwards.
     DESC
     selector_options :test
+    method_option :exact,
+      type: :boolean,
+      desc: "Treat selectors as exact instance names."
     # Runs a full test cycle (destroy, create, converge, setup, verify,
     # destroy) against one or more instances.
     #
