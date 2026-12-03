@@ -23,12 +23,12 @@ module Kitchen
       desc "list", "List boxes from the manifest"
       def list
         entries = selected_entries(catalog).map do |entry|
-          entry.key?("url") ? entry.merge("url" => display_url(entry)) : entry
+          entry.key?("url") ? entry.merge(remote_location(entry).transform_keys(&:to_s)) : entry
         end
         if options[:json]
           puts JSON.pretty_generate(entries)
         else
-          rows = entries.map { |entry| entry.values_at(*Catalog::IDENTITY) + [entry["file"] || entry["url"], entry["bytes"]] }
+          rows = entries.map { |entry| entry.values_at(*Catalog::IDENTITY) + [entry["file"] || [entry["url"], *entry["mirrors"]].join(", "), entry["bytes"]] }
           print_table([%w{Name Version Provider Architecture Source Bytes}, *rows])
         end
       end
@@ -136,7 +136,7 @@ module Kitchen
       end
 
       def check_entry(source, entry)
-        location = entry.key?("url") ? { url: display_url(entry) } : { file: entry.fetch("file") }
+        location = entry.key?("url") ? remote_location(entry) : { file: entry.fetch("file") }
         if entry.key?("url")
           return location.merge(status: "SKIP (use --checksum)", checksum_verified: false) unless options[:checksum]
 
@@ -153,8 +153,14 @@ module Kitchen
         location.merge(error: e.message)
       end
 
-      def display_url(entry)
-        URI.parse(entry.fetch("url")).tap { |uri| uri.query = nil }.to_s
+      def remote_location(entry)
+        result = { url: display_url(entry.fetch("url")) }
+        result[:mirrors] = entry.fetch("mirrors").map { |url| display_url(url) } if entry.key?("mirrors")
+        result
+      end
+
+      def display_url(url)
+        URI.parse(url).tap { |uri| uri.query = nil }.to_s
       end
     end
   end
