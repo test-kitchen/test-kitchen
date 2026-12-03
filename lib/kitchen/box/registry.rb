@@ -33,7 +33,7 @@ module Kitchen
       def fingerprint(box, provider)
         Digest::SHA256.hexdigest(JSON.generate([
           "registry", metadata_endpoint(box.fetch(:name)), box.fetch(:name), box[:version], box[:version_requirement],
-          provider, Catalog.host_architecture,
+          provider, Catalog.host_architecture
         ]))
       end
 

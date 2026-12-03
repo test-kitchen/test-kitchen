@@ -250,7 +250,7 @@ describe "remote box archives" do
   def remote_catalog(url, **extra)
     File.write(@manifest, JSON.generate([{
       name: "bento/ubuntu-24.04", version: "202510.26.0", provider: "virtualbox",
-      architecture: "arm64", bytes: 3, sha256: @digest, url: url, **extra,
+      architecture: "arm64", bytes: 3, sha256: @digest, url: url, **extra
     }]))
     source = Kitchen::Box::Catalog.new(@manifest)
     [source, source.entries.first]
@@ -461,7 +461,7 @@ describe "remote box archives" do
   it "retries a leased registry archive offline and rejects source changes and corrupt bytes" do
     metadata = lambda do |port|
       artifact = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
-        checksum: @digest, url: "http://127.0.0.1:#{port}/box.tar?archive=secret" }
+                   checksum: @digest, url: "http://127.0.0.1:#{port}/box.tar?archive=secret" }
       body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1", providers: [artifact] }])
       "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
     end
@@ -501,7 +501,7 @@ describe "remote box archives" do
   it "verifies an explicit metadata URL and rejects mismatched bytes before publishing" do
     metadata = lambda do |port|
       provider = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
-        checksum: @digest, url: "http://127.0.0.1:#{port}/payload.box" }
+                   checksum: @digest, url: "http://127.0.0.1:#{port}/payload.box" }
       body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1", providers: [provider] }])
       "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
     end
@@ -518,7 +518,7 @@ describe "remote box archives" do
   it "checks registry versions and prefetches from explicit metadata without acquiring a lease" do
     metadata = lambda do |port|
       artifact = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
-        checksum: @digest, url: "http://127.0.0.1:#{port}/new.box" }
+                   checksum: @digest, url: "http://127.0.0.1:#{port}/new.box" }
       body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "2", providers: [artifact] }])
       "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
     end
@@ -540,7 +540,7 @@ describe "remote box archives" do
 
   it "fails closed when explicit metadata advertises an unsupported checksum" do
     body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1",
-      providers: [{ name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "md5" }] }])
+                                                              providers: [{ name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "md5" }] }])
     requests = serve("200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}") do |url|
       source = Kitchen::Box::Registry.new(nil, metadata_url: url)
       _(assert_raises(Kitchen::UserError) { source.catalog("fixture/ubuntu").find(name: "fixture/ubuntu", version: "1", provider: "utm") }.message).must_include "SHA-256"
@@ -937,7 +937,7 @@ describe Kitchen::Box::Source do
       File.write(manifest, JSON.generate(entries.first(1)))
       driver = driver_class.new({
         box: { name: "ubuntu", version_requirement: ">= 1.0, < 2" }, kitchen_root: directory,
-        box_manifest: manifest, box_cache: File.join(directory, "cache"),
+        box_manifest: manifest, box_cache: File.join(directory, "cache")
       })
       state = {}
       first = driver.box_source("utm", state) {}
