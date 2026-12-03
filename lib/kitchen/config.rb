@@ -15,6 +15,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+require_relative "instance_matrix"
+
 module Kitchen
   # Base configuration class for Kitchen. This class exposes configuration such
   # as the location of the Kitchen config file, instances, log_levels, etc.
@@ -120,17 +122,13 @@ module Kitchen
     # @return [Collection<Platform>] all defined platforms which will be used
     #   in convergence integration
     def platforms
-      @platforms ||= Collection.new(
-        data.platform_data.map { |pdata| Platform.new(pdata) }
-      )
+      instance_matrix.platforms
     end
 
     # @return [Collection<Suite>] all defined suites which will be used in
     #   convergence integration
     def suites
-      @suites ||= Collection.new(
-        data.suite_data.map { |sdata| Suite.new(sdata) }
-      )
+      instance_matrix.suites
     end
 
     private
@@ -141,14 +139,14 @@ module Kitchen
     # @api private
     def build_instances
       instances = []
-      suites.each do |suite|
-        platforms.each do |platform|
-          next unless platform_selected?(suite, platform)
-
-          instances << new_instance(suite, platform, instances.length)
-        end
+      InstanceMatrix.each_pair(self) do |suite, platform|
+        instances << new_instance(suite, platform, instances.length)
       end
       instances
+    end
+
+    def instance_matrix
+      @instance_matrix ||= InstanceMatrix.new(data)
     end
 
     # Returns an object which can generate configuration hashes for all the
@@ -176,22 +174,6 @@ module Kitchen
     # @api private
     def default_test_base_path
       File.join(kitchen_root, Kitchen::DEFAULT_TEST_DIR)
-    end
-
-    # Returns whether a platform passes a suite's include or exclude filters.
-    #
-    # @param suite [Suite] a suite with optional platform filters
-    # @param platform [Platform] the platform to check
-    # @return [Boolean] whether an instance should be built for the pair
-    # @api private
-    def platform_selected?(suite, platform)
-      if !suite.includes.empty?
-        suite.includes.include?(platform.name)
-      elsif !suite.excludes.empty?
-        !suite.excludes.include?(platform.name)
-      else
-        true
-      end
     end
 
     # Determines the String name for an Instance, given a Suite and a Platform.
