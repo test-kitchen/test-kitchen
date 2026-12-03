@@ -167,9 +167,26 @@ the archive's provider, architecture and SHA-256. Kitchen selects the native
 architecture, ignores withdrawn versions, and verifies the archive before
 import. The byte count is checked when metadata supplies it.
 
+Set `box.mirrors` to an ordered list of fallback archive URLs. Kitchen fetches
+metadata first and tries the selected version's primary archive URL before
+the configured mirrors. Every URL must serve the archive with the SHA-256
+and byte count specified by the metadata. Use an exact version if the mirror
+serves a specific version. For example:
+
+```yaml
+driver:
+  name: utm
+  box_registry: https://boxes.example.com
+  box:
+    name: bento/ubuntu-24.04
+    version: "202510.26.0"
+    mirrors:
+      - https://mirror.example.com/ubuntu-24.04-202510.26.0-utm-arm64.box
+```
 
 The update commands also accept `--registry` or `--metadata-url` in place of
-`--manifest`. For example:
+`--manifest`. Pass `--archive-mirrors URL ...` to `kitchen box update` to use
+the same fallback when prefetching. For example:
 
 ```sh
 kitchen box outdated --registry https://boxes.example.com --name bento/ubuntu-24.04 --provider utm --version 202510.26.0
