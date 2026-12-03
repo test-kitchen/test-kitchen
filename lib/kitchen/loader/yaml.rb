@@ -87,6 +87,15 @@ module Kitchen
         result
       end
 
+      # Files used to build the effective configuration, from lowest to highest priority.
+      def configuration_paths
+        paths = {}
+        paths[:global] = global_config_file if @process_global
+        paths[:project] = config_file
+        paths[:local] = local_config_file if @process_local
+        paths
+      end
+
       private
 
       # @return [String] the absolute path to the Kitchen config YAML file

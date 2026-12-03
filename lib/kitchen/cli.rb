@@ -102,6 +102,16 @@ module Kitchen
         desc: "Set the base path of the tests"
     end
 
+    desc "tui", "Open the interactive instance and log viewer"
+    def tui
+      unless self.class.interactive_terminal?
+        raise UserError, "The Test Kitchen TUI requires an interactive terminal."
+      end
+
+      require_relative "tui"
+      Kitchen::TUI.new(@loader).call
+    end
+
     desc "list [INSTANCE|REGEXP|all]", "Lists one or more instances"
     method_option :bare,
       aliases: "-b",
@@ -398,6 +408,10 @@ module Kitchen
     tasks["init"].options = Kitchen::Generator::Init.class_options
 
     class << self
+      def interactive_terminal?
+        $stdin.tty? && $stdout.tty? && ENV["TERM"] != "dumb"
+      end
+
       private
 
       # Ensure that any failing commands exit non-zero.
