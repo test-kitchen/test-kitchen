@@ -42,7 +42,9 @@ module Kitchen
         @entries = records.map.with_index(1) { |record, index| parse_entry(record, index) }
         keys = @entries.map { |entry| entry.values_at(*IDENTITY) }
         raise UserError, "Duplicate name, version, provider and architecture in #{@manifest}" unless keys.uniq.size == keys.size
-      rescue JSON::ParserError, SystemCallError, IOError => e
+      rescue JSON::ParserError
+        raise UserError, "Cannot read box manifest #{manifest}: invalid JSON", cause: nil
+      rescue SystemCallError, IOError => e
         raise UserError, "Cannot read box manifest #{manifest}: #{e.message}"
       end
 
@@ -131,15 +133,16 @@ module Kitchen
 
       def stage_remote_archive(entry, destination, mismatch)
         urls = [entry.fetch("url"), *entry["mirrors"]]
-        failures = urls.filter_map.with_index(1) do |url, index|
+        failures = []
+        urls.each.with_index(1) do |url, index|
           RemoteArchive.new(url).download(destination, bytes: entry.fetch("bytes"))
-          return if archive_matches?(entry, destination)
+          return url if archive_matches?(entry, destination)
 
           raise UserError, mismatch
         rescue UserError => e
           raise if urls.one?
 
-          "source #{index}: #{e.message}"
+          failures << "source #{index}: #{e.message}"
         end
         raise UserError, "No box archive source succeeded (#{failures.join("; ")})"
       end
@@ -168,6 +171,7 @@ module Kitchen
           RemoteArchive.valid_url?(record["url"]) && valid_mirrors?(record)
         end
       end
+
       def valid_mirrors?(record)
         return true unless record.key?("mirrors")
 

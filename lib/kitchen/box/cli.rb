@@ -46,7 +46,7 @@ module Kitchen
         else
           results.each do |entry|
             status = entry[:error] ? "FAIL" : entry[:status] || "OK"
-            puts "#{status}  #{entry[:file] || entry[:url]}#{entry[:error] && "  #{entry[:error]}"}"
+            puts "#{status}  #{entry[:file] || entry[:verified_url] || [entry[:url], *entry[:mirrors]].join(", ")}#{entry[:error] && "  #{entry[:error]}"}"
           end
         end
         exit 1 if results.any? { |entry| entry[:error] }
@@ -140,10 +140,11 @@ module Kitchen
         if entry.key?("url")
           return location.merge(status: "SKIP (use --checksum)", checksum_verified: false) unless options[:checksum]
 
-          Dir.mktmpdir("kitchen-box-doctor-") do |directory|
+          verified_url = Dir.mktmpdir("kitchen-box-doctor-") do |directory|
             archive = File.join(directory, "archive.box")
             source.stage_verified_archive(entry, archive, mismatch: "SHA-256 or size mismatch for remote box")
           end
+          location[:verified_url] = display_url(verified_url) if entry.key?("mirrors")
           return location.merge(checksum_verified: true)
         end
 
