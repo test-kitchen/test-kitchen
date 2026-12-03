@@ -16,13 +16,13 @@ module Kitchen
         @metadata_url = metadata_url
       end
 
-      def catalog(name, provider)
+      def catalog(name)
         url = @metadata_url || box_url(name)
         Dir.mktmpdir("kitchen-box-metadata-") do |stage|
           file = File.join(stage, "metadata.json")
           RemoteArchive.new(url).download(file, max_bytes: MAX_METADATA_BYTES)
           metadata = JSON.parse(File.read(file))
-          Catalog.new("registry metadata for #{name}", remote_records: records(metadata, name, provider))
+          Catalog.for_registry(name, records(metadata, name))
         end
       rescue JSON::ParserError
         raise UserError, "Invalid JSON in box registry metadata", cause: nil
@@ -45,7 +45,7 @@ module Kitchen
         origin.to_s
       end
 
-      def records(metadata, name, provider)
+      def records(metadata, name)
         unless metadata.is_a?(Hash) && metadata["name"] == name && metadata["versions"].is_a?(Array)
           raise UserError, "Registry metadata does not describe the requested box"
         end
@@ -60,14 +60,10 @@ module Kitchen
             unless artifact.is_a?(Hash)
               raise UserError, "Invalid provider in box registry metadata"
             end
-            next unless artifact["name"] == provider && artifact["architecture"] == Catalog.host_architecture
+            next unless artifact["architecture"].is_a?(String) && !artifact["architecture"].empty?
 
-            unless artifact["checksum_type"] == "sha256"
-              raise UserError, "Registry archive requires a SHA-256 checksum"
-            end
-
-            { "name" => name, "version" => version["version"], "provider" => provider,
-              "architecture" => artifact["architecture"], "url" => artifact["url"],
+            { "name" => name, "version" => version["version"], "provider" => artifact["name"],
+              "architecture" => artifact["architecture"], "url" => artifact["url"], "checksum_type" => artifact["checksum_type"],
               "sha256" => artifact["checksum"], "bytes" => artifact["bytes"] }
           end
         end
