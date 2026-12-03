@@ -64,14 +64,12 @@ module Kitchen
     attr_reader :config
 
     # Constructs a new instance.
-    def initialize(*args)
+    def initialize(args = [], local_options = {}, config = {})
       super
       $stdout.sync = true
-      @loader = Kitchen::Loader::YAML.new(
-        project_config: ENV["KITCHEN_YAML"] || ENV["KITCHEN_YML"],
-        local_config: ENV["KITCHEN_LOCAL_YAML"] || ENV["KITCHEN_LOCAL_YML"],
-        global_config: ENV["KITCHEN_GLOBAL_YAML"] || ENV["KITCHEN_GLOBAL_YML"]
-      )
+      return if config[:current_command]&.name == "completion"
+
+      @loader = Kitchen::Loader::YAML.from_environment
       @config = Kitchen::Config.new(
         loader: @loader
       )
@@ -108,6 +106,14 @@ module Kitchen
       method_option :test_base_path,
         aliases: "-t",
         desc: "Set the base path of the tests"
+    end
+
+    desc "completion SHELL", "Print the Bash, Zsh, or Fish completion script"
+    def completion(shell = nil)
+      return help("completion") if shell.nil? || %w{-h --help}.include?(shell)
+
+      require_relative "completion"
+      print Kitchen::Completion.script(shell)
     end
 
     desc "tui", "Open the interactive instance and log viewer"
