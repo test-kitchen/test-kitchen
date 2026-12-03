@@ -246,10 +246,10 @@ describe "remote box archives" do
     end
   end
 
-  def remote_catalog(url)
+  def remote_catalog(url, **extra)
     File.write(@manifest, JSON.generate([{
       name: "bento/ubuntu-24.04", version: "202510.26.0", provider: "virtualbox",
-      architecture: "arm64", bytes: 3, sha256: @digest, url: url,
+      architecture: "arm64", bytes: 3, sha256: @digest, url: url, **extra,
     }]))
     source = Kitchen::Box::Catalog.new(@manifest)
     [source, source.entries.first]
@@ -285,6 +285,43 @@ describe "remote box archives" do
       _(File.binread(path)).must_equal "box"
     end
     _(@cache.fetch(source, entry, SecureRandom.uuid)).must_equal path
+  end
+
+  it "uses the primary without asking its mirror when the primary verifies" do
+    requests = serve("200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      source, entry = remote_catalog(url, mirrors: ["#{url}?mirror=secret"])
+      _(File.binread(@cache.prefetch(source, entry))).must_equal "box"
+    end
+    _(requests).must_equal ["/archive.box"]
+  end
+
+  it "tries mirrors in order and verifies the same archive pins for each" do
+    requests = serve("503 Unavailable\r\nContent-Length: 0\r\n\r\n",
+      "200 OK\r\nContent-Length: 3\r\n\r\nbad", "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      source, entry = remote_catalog(url, mirrors: ["#{url}?mirror=1", "#{url}?mirror=2"])
+      _(File.binread(@cache.prefetch(source, entry))).must_equal "box"
+    end
+    _(requests).must_equal ["/archive.box", "/archive.box?mirror=1", "/archive.box?mirror=2"]
+  end
+
+  it "redacts mirror credentials and leaves no published archive when every source fails" do
+    serve("503 Unavailable\r\nContent-Length: 0\r\n\r\n", "200 OK\r\nContent-Length: 3\r\n\r\nbad") do |url|
+      source, entry = remote_catalog("#{url}?token=private", mirrors: ["#{url}?token=mirror-secret"])
+      output, = capture_io { Kitchen::Box::CLI.start(["list", "--manifest", @manifest, "--json"]) }
+      _(JSON.parse(output).first.fetch("mirrors")).must_equal [url]
+      error = assert_raises(Kitchen::UserError) { @cache.prefetch(source, entry) }
+      _(error.message).must_include "source 1: Remote box download returned HTTP 503"
+      _(error.message).must_include "source 2: SHA-256"
+      _(error.message).wont_match(/private|mirror-secret/)
+      refute File.exist?(File.join(@cache.root, @digest, "archive.box"))
+    end
+  end
+
+  it "rejects malformed and insecure mirror settings before acquisition" do
+    primary = "https://example.invalid/archive.box"
+    [[], primary, ["http://example.invalid/archive.box"], [{ url: primary }]].each do |mirrors|
+      assert_raises(Kitchen::UserError) { remote_catalog(primary, mirrors: mirrors) }
+    end
   end
 
   it "reports rejected HTTPS proxy connections as JSON download failures" do

@@ -12,7 +12,7 @@ module Kitchen
   module Box
     class Catalog
       IDENTITY = %w{name version provider architecture}.freeze
-      FIELDS = (IDENTITY + %w{file bytes sha256 url}).freeze
+      FIELDS = (IDENTITY + %w{file bytes sha256 url mirrors}).freeze
       ENV_KEY = "KITCHEN_BOX_MANIFEST".freeze
 
       attr_reader :directory
@@ -113,25 +113,36 @@ module Kitchen
         raise UserError, "Cannot read box #{entry.fetch("file")}: #{e.message}"
       end
 
-      def copy_archive(entry, destination)
-        if entry.key?("url")
-          RemoteArchive.new(entry.fetch("url")).download(destination, bytes: entry.fetch("bytes"))
-        else
-          File.copy_stream(verify(entry), destination)
-        end
-      end
-
       def archive_matches?(entry, path)
         File.file?(path) && !File.symlink?(path) && File.size(path) == entry.fetch("bytes") &&
           Digest::SHA256.file(path).hexdigest == entry.fetch("sha256")
       end
 
       def stage_verified_archive(entry, destination, mismatch:)
-        copy_archive(entry, destination)
-        raise UserError, mismatch unless archive_matches?(entry, destination)
+        if entry.key?("url")
+          stage_remote_archive(entry, destination, mismatch)
+        else
+          File.copy_stream(verify(entry), destination)
+          raise UserError, mismatch unless archive_matches?(entry, destination)
+        end
       end
 
       private
+
+      def stage_remote_archive(entry, destination, mismatch)
+        urls = [entry.fetch("url"), *entry["mirrors"]]
+        failures = urls.filter_map.with_index(1) do |url, index|
+          RemoteArchive.new(url).download(destination, bytes: entry.fetch("bytes"))
+          return if archive_matches?(entry, destination)
+
+          raise UserError, mismatch
+        rescue UserError => e
+          raise if urls.one?
+
+          "source #{index}: #{e.message}"
+        end
+        raise UserError, "No box archive source succeeded (#{failures.join("; ")})"
+      end
 
       def parse_entry(record, index)
         unless record.is_a?(Hash) && (IDENTITY + %w{sha256}).all? { |key| record[key].is_a?(String) && !record[key].empty? } &&
@@ -143,16 +154,25 @@ module Kitchen
 
         entry = record.slice(*FIELDS)
         entry.delete("url") if entry.key?("file")
+        entry["mirrors"]&.each(&:freeze)
         entry["sha256"] = entry["sha256"].downcase
         entry.transform_values(&:freeze).freeze
       end
 
       def valid_archive?(record)
         if record.key?("file")
+          return false if record.key?("mirrors")
+
           record["file"].is_a?(String) && record["file"].match?(%r{\A[^/\\:\x00]+\.box\z})
         else
-          RemoteArchive.valid_url?(record["url"])
+          RemoteArchive.valid_url?(record["url"]) && valid_mirrors?(record)
         end
+      end
+      def valid_mirrors?(record)
+        return true unless record.key?("mirrors")
+
+        mirrors = record["mirrors"]
+        mirrors.is_a?(Array) && !mirrors.empty? && mirrors.all? { |url| RemoteArchive.valid_url?(url) }
       end
     end
   end
