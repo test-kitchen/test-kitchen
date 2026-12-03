@@ -50,6 +50,18 @@ selectors. This checks the selection and cache destination, plus readability
 and size for local catalog files. It creates no lease and skips remote I/O.
 Drivers still handle their own validation for direct local paths.
 
+Use `box outdated` to compare an exact current version with the newest
+compatible version in the manifest. Use `box update` to verify and cache a
+newer compatible archive for future instances. It does not change the
+project's version pin, replace an existing guest, or create an instance lease.
+Both commands require a box name, provider, and current version. They use the
+host architecture unless you supply `--architecture`.
+
+```sh
+kitchen box outdated --name bento/ubuntu-24.04 --provider utm --version 1.2 --requirement '< 2'
+kitchen box update --name bento/ubuntu-24.04 --provider utm --version 1.2 --requirement '< 2'
+```
+
 Drivers can publish a package with `Kitchen::Box::Package` from
 `kitchen/box/package`. Pass the destination, provider and exported VM architecture
 (for example, `arm64` or `amd64`), then call `publish(runner: method(:command))`.
@@ -72,6 +84,6 @@ before import until successful destroy, so the report excludes active
 instances and failed creates that still need cleanup. Run `kitchen destroy`
 before discarding the instance state so the driver can release its lease.
 
-All three commands support `--json` and can filter by `--name`, `--version`,
+List, doctor and prune support `--json` and can filter by `--name`, `--version`,
 `--provider` or `--architecture`. Prune reads only the cache and never needs
 the source manifest.

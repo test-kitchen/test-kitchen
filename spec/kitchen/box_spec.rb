@@ -110,6 +110,36 @@ describe Kitchen::Box::Catalog do
     _(JSON.parse(output).map { |row| row.fetch("file") }).must_equal ["other.box"]
   end
 
+  it "reports and caches a compatible update without creating an instance lease" do
+    File.write(File.join(@directory, "updated.box"), "new")
+    latest = @entry.merge("version" => "2.1", "file" => "updated.box", "sha256" => Digest::SHA256.hexdigest("new"))
+    catalog(latest, @entry.merge("version" => "3.0"), @entry.merge("version" => "2.2", "architecture" => "amd64"))
+    kitchen = File.expand_path("../../bin/kitchen", __dir__)
+    cache = File.join(File.dirname(@directory), "#{File.basename(@directory)}-cache")
+    args = ["--manifest", @manifest, "--name", @entry["name"], "--provider", "parallels",
+      "--architecture", "arm64", "--version", "2.0", "--requirement", "< 3", "--json"]
+
+    output, error, status = Open3.capture3({ "KITCHEN_BOX_CACHE" => cache }, RbConfig.ruby, kitchen, "box", "outdated", *args, chdir: @directory)
+    assert status.success?, error
+    _(JSON.parse(output).values_at("current_version", "latest_version", "outdated")).must_equal ["2.0", "2.1", true]
+    refute File.exist?(cache)
+
+    output, error, status = Open3.capture3(RbConfig.ruby, kitchen, "box", "update", *args, "--cache", cache, chdir: @directory)
+    assert status.success?, error
+    _(JSON.parse(output).fetch("cached")).must_equal true
+    plan = Kitchen::Box::Cache.new(cache).prune_plan
+    _(plan.fetch(:protected)).must_be_empty
+    _(plan.fetch(:removable).map { |row| row.fetch(:sha256) }).must_equal [latest.fetch("sha256")]
+    _(File.read(File.join(cache, latest.fetch("sha256"), "archive.box"))).must_equal "new"
+
+    args[args.index("2.0")] = "3.0"
+    output, error, status = Open3.capture3(RbConfig.ruby, kitchen, "box", "outdated", *args[0...-1], chdir: @directory)
+    assert status.success?, error
+    _(output).must_include "latest match: 2.1"
+  ensure
+    FileUtils.rm_rf(cache) if cache
+  end
+
   it "reports readable archives and missing archives in human-readable doctor output" do
     catalog(@entry, @entry.merge("architecture" => "amd64", "file" => "missing.box"))
     args = ["doctor", "--manifest", @manifest]

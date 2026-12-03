@@ -33,8 +33,16 @@ module Kitchen
       end
 
       def fetch(catalog, entry, token)
-        digest = entry.fetch("sha256")
         validate_token(token)
+        store(catalog, entry, token)
+      end
+
+      def prefetch(catalog, entry)
+        store(catalog, entry)
+      end
+
+      def store(catalog, entry, token = nil)
+        digest = entry.fetch("sha256")
         directory = entry_path(digest)
         validate_location(directory, catalog.directory)
         FileUtils.mkdir_p(root, mode: 0o700)
@@ -43,7 +51,7 @@ module Kitchen
         with_lock(directory) do
           leases = File.join(directory, "leases")
           create_directory(leases)
-          create_lease(File.join(leases, token))
+          create_lease(File.join(leases, token)) if token
           archive = File.join(directory, "archive.box")
           populate(directory, catalog, entry) unless catalog.archive_matches?(entry, archive)
           remember_identity(directory, entry)
@@ -52,6 +60,8 @@ module Kitchen
       rescue SystemCallError, IOError => e
         raise UserError, "Cannot cache box in #{root}: #{e.message}"
       end
+
+      private :store
 
       def release(digest, token)
         validate_token(token)
