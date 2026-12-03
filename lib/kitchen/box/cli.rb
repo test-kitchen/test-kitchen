@@ -86,7 +86,7 @@ module Kitchen
           return
         end
 
-        plan = cache.prune_plan(**filters)
+        plan = cache.prune_plan(manifest: manifest_path, **filters)
         if options[:json]
           puts JSON.pretty_generate(plan.merge(cache: cache.root, dry_run: true))
         else

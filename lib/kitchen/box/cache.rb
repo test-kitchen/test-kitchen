@@ -86,7 +86,8 @@ module Kitchen
         raise UserError, "Cannot release cached box in #{root}: #{e.message}"
       end
 
-      def prune_plan(sha256: nil, **filters)
+      def prune_plan(sha256: nil, manifest: nil, **filters)
+        validate_cleanup_location(manifest) unless manifest.to_s.empty?
         entry_path(sha256) if sha256
         return { removable: [], protected: [], reclaimable_bytes: 0 } unless File.directory?(root) && !File.symlink?(root)
 
@@ -110,8 +111,7 @@ module Kitchen
       end
 
       def prune(sha256: nil, manifest: nil, **filters)
-        validate_cleanup_location(manifest) unless manifest.to_s.empty?
-        plan = prune_plan(sha256: sha256, **filters)
+        plan = prune_plan(sha256: sha256, manifest: manifest, **filters)
         removed = []
         protected = plan.fetch(:protected)
         plan.fetch(:removable).each do |candidate|

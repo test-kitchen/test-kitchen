@@ -621,12 +621,17 @@ describe Kitchen::Box::Cache do
     manifest = File.join(File.dirname(path), "source.json")
     File.write(manifest, JSON.generate([@entry.merge("file" => "archive.box")]))
     kitchen = File.expand_path("../../bin/kitchen", __dir__)
-    env = { "KITCHEN_BOX_MANIFEST" => manifest }
-    _, error, status = Open3.capture3(env, RbConfig.ruby, kitchen, "box", "prune", "--apply",
-      "--cache", @cache.root, chdir: @directory)
-
-    refute status.success?
-    _(error).must_include "outside the manifest directory"
+    nested = File.join(File.dirname(path), "nested")
+    Dir.mkdir(nested)
+    link = File.join(@directory, "fixture-link")
+    File.symlink(nested, link)
+    env = { "KITCHEN_BOX_MANIFEST" => "#{link}/../source.json" }
+    %w{--apply --dry-run}.each do |mode|
+      _, error, status = Open3.capture3(env, RbConfig.ruby, kitchen, "box", "prune", mode,
+        "--cache", @cache.root, chdir: @directory)
+      refute status.success?
+      _(error).must_include "outside the manifest directory"
+    end
     _(File.read(path)).must_equal "box"
     assert File.file?(manifest)
   end
