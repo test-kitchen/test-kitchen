@@ -9,6 +9,8 @@ group :test do
   gem "countloc",  "~> 0.4"
   gem "cucumber",  ">= 9.2", "< 13"
   gem "fakefs",    "~> 3.0"
+  # FakeFS loads IRB, whose Windows Reline backend requires Fiddle on Ruby 4.
+  gem "fiddle", platforms: :windows
   gem "maruku",    "~> 0.7"
   gem "minitest",  "~> 6.0", "< 6.2"
   gem "mocha",     "~> 3.0"
