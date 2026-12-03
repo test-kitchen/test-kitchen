@@ -458,6 +458,41 @@ describe "remote box archives" do
     _(requests).must_equal ["/api/v1/box/fixture/ubuntu", "/new.box"]
   end
 
+  it "retries a leased registry archive offline and rejects source changes and corrupt bytes" do
+    metadata = lambda do |port|
+      artifact = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
+        checksum: @digest, url: "http://127.0.0.1:#{port}/box.tar?archive=secret" }
+      body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1", providers: [artifact] }])
+      "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+    end
+    driver_class = Struct.new(:config) do
+      include Kitchen::Box::Source
+      public :box_source, :release_box_source
+    end
+    state = {}
+    driver = path = nil
+    serve(metadata, "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      driver = driver_class.new({
+        box: { name: "fixture/ubuntu", version_requirement: ">= 1", metadata_url: "#{url}?metadata=secret" },
+        box_cache: @cache.root,
+      })
+      path = driver.box_source("utm", state) {}
+      _(state.dig(:box_cache_lease, :url_fingerprint)).must_match(/\A[a-f0-9]{64}\z/)
+      _(JSON.generate(state)).wont_include "secret"
+    end
+
+    _(driver.box_source("utm", state) { flunk "Unexpected checkpoint" }).must_equal path
+    driver.config[:box][:version_requirement] = ">= 2"
+    error = assert_raises(Kitchen::ActionFailed) { driver.box_source("utm", state) {} }
+    _(error.message).must_include "Run kitchen destroy"
+    driver.config[:box][:version_requirement] = ">= 1"
+    File.write(path, "bad")
+    error = assert_raises(Kitchen::ActionFailed) { driver.box_source("utm", state) {} }
+    _(error.message).must_include "Cannot download remote box"
+    driver.release_box_source(state)
+    _(state).must_be_empty
+  end
+
   it "verifies an explicit metadata URL and rejects mismatched bytes before publishing" do
     metadata = lambda do |port|
       provider = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",

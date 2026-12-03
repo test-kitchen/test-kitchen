@@ -175,3 +175,10 @@ The update commands also accept `--registry` or `--metadata-url` in place of
 kitchen box outdated --registry https://boxes.example.com --name bento/ubuntu-24.04 --provider utm --version 202510.26.0
 kitchen box update --registry https://boxes.example.com --name bento/ubuntu-24.04 --provider utm --version 202510.26.0
 ```
+
+
+After Kitchen verifies and leases a registry archive, a retry can use that
+archive while the registry is offline. The retry checks the original selector,
+cache location, lease and archive digest. If the archive is missing or corrupt,
+Kitchen needs live metadata to retrieve the original digest. Destroy the
+instance before changing its registry or version selector.
