@@ -82,7 +82,7 @@ module Kitchen
 
         cache = Cache.new(options[:cache])
         if options[:apply]
-          print_pruned(cache, cache.prune(**filters))
+          print_pruned(cache, cache.prune(manifest: manifest_path, **filters))
           return
         end
 
@@ -102,7 +102,7 @@ module Kitchen
       option :cache, type: :string, desc: "Cache directory (or KITCHEN_BOX_CACHE)"
       def remove(sha256)
         cache = Cache.new(options[:cache])
-        print_pruned(cache, cache.prune(sha256: sha256, **filters))
+        print_pruned(cache, cache.prune(sha256: sha256, manifest: manifest_path, **filters))
       end
 
       private
@@ -145,7 +145,11 @@ module Kitchen
       end
 
       def catalog
-        Catalog.new(options[:manifest] || ENV[Catalog::ENV_KEY])
+        Catalog.new(manifest_path)
+      end
+
+      def manifest_path
+        options[:manifest] || ENV[Catalog::ENV_KEY]
       end
 
       def selected_entries(source)

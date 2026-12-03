@@ -95,7 +95,7 @@ module Kitchen
         Dir.children(root).sort.each do |digest|
           next unless DIGEST.match?(digest) && (!sha256 || digest == sha256)
 
-          candidate, reason = inspect_entry(digest, filters)
+          candidate, reason = inspect_or_remove_entry(digest, filters)
           next unless candidate
 
           if reason
@@ -109,12 +109,13 @@ module Kitchen
         raise UserError, "Cannot inspect box cache #{root}: #{e.message}"
       end
 
-      def prune(sha256: nil, **filters)
+      def prune(sha256: nil, manifest: nil, **filters)
+        validate_cleanup_location(manifest) unless manifest.to_s.empty?
         plan = prune_plan(sha256: sha256, **filters)
         removed = []
         protected = plan.fetch(:protected)
         plan.fetch(:removable).each do |candidate|
-          row, reason = inspect_entry(candidate.fetch(:sha256), filters, remove: true)
+          row, reason = inspect_or_remove_entry(candidate.fetch(:sha256), filters, remove: true)
           next unless row
 
           if reason
@@ -138,6 +139,14 @@ module Kitchen
         destination = physical_path(directory)
         if within_directory?(actual_root, source_directory) || within_directory?(destination, source_directory) ||
             within_directory?(source_directory, destination)
+          raise UserError, "Keep the local box cache outside the manifest directory"
+        end
+      end
+
+      def validate_cleanup_location(manifest)
+        source = File.dirname(physical_path(File.expand_path(manifest)))
+        cache = physical_path(root)
+        if within_directory?(cache, source) || within_directory?(source, cache)
           raise UserError, "Keep the local box cache outside the manifest directory"
         end
       end
@@ -253,7 +262,7 @@ module Kitchen
         []
       end
 
-      def inspect_entry(digest, filters, remove: false)
+      def inspect_or_remove_entry(digest, filters, remove: false)
         directory = entry_path(digest)
         archive = File.join(directory, "archive.box")
         metadata = File.join(directory, "metadata.json")
