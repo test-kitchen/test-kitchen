@@ -25,9 +25,10 @@ module Kitchen
       end
 
       def validate_root
-        if File.symlink?(root) || (File.exist?(root) && !File.directory?(root))
-          raise UserError, "Invalid box cache directory: #{root}"
-        end
+        path = root
+        path = File.dirname(path) until existing_directory?(path, allow_symlink: path != root)
+      rescue SystemCallError, IOError
+        raise UserError, "Invalid box cache directory: #{root}"
       end
 
       def validate_destination(catalog, entry)
@@ -144,9 +145,11 @@ module Kitchen
         existing_directory?(path)
       end
 
-      def existing_directory?(path)
+      def existing_directory?(path, allow_symlink: false)
         stat = File.lstat(path)
-        raise UserError, "Invalid box cache directory: #{path}" unless stat.directory?
+        unless stat.directory? || (allow_symlink && stat.symlink? && File.directory?(path))
+          raise UserError, "Invalid box cache directory: #{path}"
+        end
 
         true
       rescue Errno::ENOENT
