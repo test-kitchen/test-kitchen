@@ -8,4 +8,7 @@ require "rubygems" unless defined?(Gem)
 require "kitchen/cli"
 require "kitchen/errors"
 
-Kitchen.with_friendly_errors { Kitchen::CLI.start }
+Kitchen.with_friendly_errors do
+  args = ARGV.empty? && Kitchen::CLI.interactive_terminal? ? ["tui"] : ARGV
+  Kitchen::CLI.start(args)
+end
