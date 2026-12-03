@@ -144,11 +144,12 @@ module Kitchen
       end
 
       def validate_cleanup_location(manifest)
-        source = File.dirname(physical_path(File.expand_path(manifest)))
-        cache = physical_path(root)
-        if within_directory?(cache, source) || within_directory?(source, cache)
-          raise UserError, "Keep the local box cache outside the manifest directory"
+        source = begin
+          File.dirname(File.realpath(manifest))
+        rescue Errno::ENOENT
+          physical_path(File.dirname(manifest))
         end
+        validate_location(root, source)
       end
 
       def physical_path(path)
