@@ -502,6 +502,13 @@ describe Kitchen::Transport::Winrm do
       }
     end
 
+    it "passes the CA path to WinRM and enables HTTPS peer verification" do
+      data[:ca_trust_path] = "/path/to/ca.pem"
+      final_opts = transport.send(:connection_options, data)
+      assert_equal "/path/to/ca.pem", final_opts[:ca_trust_path]
+      assert_equal false, final_opts[:no_ssl_peer_verification]
+    end
+
     describe "when transport_type is :ssl and the client cert and key options are present" do
       before { transport.stubs(:additional_transport_args).returns(additional_opts) }
 

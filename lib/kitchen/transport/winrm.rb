@@ -485,7 +485,8 @@ module Kitchen
             opts[:client_cert] = data[:client_cert]
             opts[:client_key] = data[:client_key]
           end
-          opts[:no_ssl_peer_verification] = data.key?(:no_ssl_peer_verification) ? data[:no_ssl_peer_verification] : true
+          opts[:ca_trust_path] = data[:ca_trust_path] if data[:ca_trust_path]
+          opts[:no_ssl_peer_verification] = data.fetch(:no_ssl_peer_verification) { !opts.key?(:ca_trust_path) }
           opts
         when :negotiate
           opts[:no_ssl_peer_verification] = true
