@@ -471,7 +471,7 @@ describe "remote box archives" do
     end
     state = {}
     driver = path = nil
-    serve(metadata, "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+    serve(metadata, "200 OK\r\nContent-Length: 3\r\n\r\nbox", metadata) do |url|
       driver = driver_class.new({
         box: { name: "fixture/ubuntu", version_requirement: ">= 1", metadata_url: "#{url}?metadata=secret" },
         box_cache: @cache.root,
@@ -479,6 +479,11 @@ describe "remote box archives" do
       path = driver.box_source("utm", state) {}
       _(state.dig(:box_cache_lease, :url_fingerprint)).must_match(/\A[a-f0-9]{64}\z/)
       _(JSON.generate(state)).wont_include "secret"
+      original = state.fetch(:box_cache_lease).delete(:url_fingerprint)
+      checkpoints = 0
+      _(driver.box_source("utm", state) { checkpoints += 1 }).must_equal path
+      _(state.dig(:box_cache_lease, :url_fingerprint)).must_equal original
+      _(checkpoints).must_equal 1
     end
 
     _(driver.box_source("utm", state) { flunk "Unexpected checkpoint" }).must_equal path
@@ -681,6 +686,13 @@ describe Kitchen::Box::Cache do
     _(@cache.prune_plan.fetch(:protected)).must_be_empty
     File.write(File.join(File.dirname(path), "metadata.json"), "{")
     _(@cache.prune_plan.fetch(:removable)).must_be_empty
+  end
+
+  it "does not publish a downloaded archive until its identity is durable" do
+    digest = @entry.fetch("sha256")
+    @cache.define_singleton_method(:remember_identity) { |*| raise IOError, "fixture interruption" }
+    assert_raises(Kitchen::UserError) { @cache.fetch(@catalog, @entry, SecureRandom.uuid) }
+    refute File.exist?(File.join(@cache.root, digest, "archive.box"))
   end
 
   it "restores a damaged cache copy from the verified source" do

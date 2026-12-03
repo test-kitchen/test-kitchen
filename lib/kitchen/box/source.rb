@@ -74,6 +74,7 @@ module Kitchen
         validate_box_selector!(box)
         cache = Cache.new(config[:box_cache])
         cache.validate_root
+        # Share the persisted remote-source key so switching to a direct URL is detected.
         fingerprint = registry.fingerprint(box, provider)
         reference = state[:box_cache_lease]
         if reference

@@ -60,8 +60,11 @@ module Kitchen
           create_directory(leases)
           create_lease(File.join(leases, token)) if token
           archive = File.join(directory, "archive.box")
-          populate(directory, catalog, entry) unless catalog.archive_matches?(entry, archive)
-          remember_identity(directory, entry)
+          if catalog.archive_matches?(entry, archive)
+            remember_identity(directory, entry)
+          else
+            populate(directory, catalog, entry)
+          end
           archive
         end
       rescue SystemCallError, IOError => e
@@ -321,6 +324,7 @@ module Kitchen
           catalog.stage_verified_archive(entry, archive,
             mismatch: "SHA-256 or size mismatch while caching #{entry.values_at(*Catalog::IDENTITY).join(" ")}")
 
+          remember_identity(directory, entry)
           File.rename(archive, File.join(directory, "archive.box"))
         end
       end
