@@ -389,6 +389,41 @@ describe Kitchen::ManagedVMLifecycle do
     _(target.status(probe: true).dig(:transport_probe, :reachable)).must_equal false
   end
 
+  it "resumes cleanup after a required remote pre-destroy hook ran before removal" do
+    @adapter.create_result = @adapter.lookup_result = "stable-id"
+    target = instance(hooks: { pre_destroy: [{ remote: "hostname" }] })
+    target.create
+    connection = mock("guest connection")
+    target.transport.expects(:connection).once.returns(connection)
+    connection.expects(:execute).with("hostname").once
+    @adapter.cleanup_error = "Close the other process."
+
+    error = assert_raises(Kitchen::ManagedVMFailure) { target.destroy }
+    assert_includes error.message, "Close the other process."
+
+    @adapter.cleanup_error = nil
+    target.destroy
+
+    removals = @adapter.events.select { |event| event.first == :remove }
+    assert_equal [[:remove, "stable-id"]], removals
+    refute File.exist?(@state_file.path)
+  end
+
+  it "allows teardown after initial boot failed without saving a last action" do
+    @adapter.create_result = @adapter.lookup_result = "stable-id"
+    target = instance(hooks: { pre_destroy: [{ remote: "hostname" }] })
+    @adapter.start_error = "The guest never booted."
+    target.transport.expects(:connection).never
+
+    assert_raises(Kitchen::ManagedVMFailure) { target.create }
+    assert_nil @state_file.read[:last_action]
+
+    target.destroy
+
+    assert_includes @adapter.events, [:remove, "stable-id"]
+    refute File.exist?(@state_file.path)
+  end
+
   it "checks guest readiness after VM removal without requiring destroy before another create" do
     @adapter.create_result = @adapter.lookup_result = "stable-id"
     instance.converge

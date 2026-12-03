@@ -266,7 +266,8 @@ module Kitchen
   # @api private
   def self.handle_error(e)
     stderr_log(Error.formatted_exception(e))
-    if e.original.is_a?(Array) && !e.original.empty? && e.original.all?(ManagedVMFailure)
+    original = e.original if e.respond_to?(:original)
+    if original.is_a?(Array) && !original.empty? && original.all?(ManagedVMFailure)
       file_log(:error, e.message)
       return
     end
