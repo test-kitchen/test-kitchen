@@ -26,9 +26,9 @@ describe Kitchen::TUI do
     @project.instances.first
   end
 
-  def emit(path, message, id: "previous", level: "info", phase: "verify", time: "2026-12-03T12:00:00Z", action: "example", instance: "default-local")
+  def emit(path, message, id: "previous", level: "info", phase: "verify", time: "2026-12-03T12:00:00Z", action: "example", instance: "default-local", test_outcome: nil)
     event = { instance:, kitchen_run_id: id, instance_session_id: "same-vm", timestamp: time,
-              action: phase, action_id: action, level:, message: }
+              action: phase, action_id: action, level:, message:, test_outcome: }
     File.open(path, "a") { |file| file.puts(JSON.generate(event)) }
   end
 
@@ -49,6 +49,40 @@ describe Kitchen::TUI do
     before = File.read(@path)
     assert_match(/already exists/, @project.write_config(0))
     assert_equal before, File.read(@path)
+  end
+
+  it "passes confirmed names literally to Kitchen test" do
+    targets = ["-tls[prod]", "suite|test"]
+    @project.stubs(:instances).returns(targets.map { |name| stub(name: name) })
+    Kitchen::TUI::Project::Job.expects(:new).with do |action, names, argv, root|
+      action == "test" && names == targets && root == @root &&
+        argv.drop(2) == ["test", "--no-log-overwrite", "--exact", "--", *targets]
+    end
+
+    assert @project.start("test", targets, ["--no-log-overwrite"])
+  end
+
+  it "shows a final cleanup failure in the brief and jumps to its event in full logs" do
+    instance = complete_setup
+    path = instance.structured_log_path
+    emit(path, "Testing <default-local>", phase: "", test_outcome: "running")
+    emit(path, "Finished testing <default-local> (1s).", phase: "")
+
+    @project.refresh_histories
+    assert_equal "Recorded", @project.runs(instance).last.status
+
+    emit(path, "Final destroy hook failed", phase: "test", level: "error", test_outcome: "failed")
+    emit(path, "Test passed on instance <default-local>.", id: "later", phase: "test", test_outcome: "passed")
+    @app.refresh
+
+    assert_equal "Passed", @project.runs(instance).last.status
+    @app.handle("l")
+    assert_equal "previous", @app.run_id
+    assert_includes capture(100, 35), "Result: FAIL"
+    assert_includes capture(100, 35), "Final destroy hook failed"
+    @app.handle("enter")
+    assert_equal :log, @app.screen
+    assert_equal "Final destroy hook failed", @app.run.failed_event.message
   end
 
   it "pins the failed invocation when the same VM produces newer output" do
