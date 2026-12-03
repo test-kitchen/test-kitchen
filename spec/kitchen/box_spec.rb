@@ -367,8 +367,30 @@ describe "remote box archives" do
     error = assert_raises(Kitchen::UserError) do
       Kitchen::Box::RemoteArchive.new("https://127.0.0.1:1/archive.box", ca_file: ca_file).download(@manifest)
     end
-    _(error.message).must_equal "Cannot load box download CA bundle as PEM"
+    _(error.message).must_equal "Cannot load box download CA certificates"
     _(error.cause).must_be_nil
+    refute File.exist?(@manifest)
+  end
+
+  it "reports invalid CA configuration paths as a Kitchen error" do
+    driver = url_driver(box_url: "https://example.invalid/archive.box", box_download_ca_file: "bad\0path")
+    error = assert_raises(Kitchen::ActionFailed) { driver.validate_remote_box_source("utm") }
+    _(error.message).must_equal "Invalid file path in driver.box_download_ca_file"
+  end
+
+  it "rejects a PEM file containing only a certificate revocation list" do
+    tls, ca_file = tls_fixture
+    crl = OpenSSL::X509::CRL.new
+    crl.issuer = tls.cert.subject
+    crl.last_update = Time.now - 60
+    crl.next_update = Time.now + 3600
+    crl.sign(tls.key, OpenSSL::Digest.new("SHA256"))
+    File.binwrite(ca_file, crl.to_pem)
+
+    error = assert_raises(Kitchen::UserError) do
+      Kitchen::Box::RemoteArchive.new("https://127.0.0.1:1/archive.box", ca_file: ca_file).download(@manifest)
+    end
+    _(error.message).must_equal "Cannot load box download CA certificates"
     refute File.exist?(@manifest)
   end
 
