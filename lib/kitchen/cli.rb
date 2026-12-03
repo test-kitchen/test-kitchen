@@ -94,6 +94,14 @@ module Kitchen
         desc: "Toggle color output for STDOUT logger"
     end
 
+    def self.run_options
+      method_option :run_id_file,
+        desc: "Write the invocation ID and start details as JSON to this path"
+      method_option :retain_runs,
+        type: :boolean,
+        desc: "Keep the latest run and last failed run locally"
+    end
+
     # Sets the test_base_path method_options
     # @api private
     def self.test_base_path
@@ -224,9 +232,12 @@ module Kitchen
 
       test_base_path
       log_options
+      run_options
       define_method(action) do |*args|
-        update_config!
-        perform(action, "action", args)
+        with_run_record(action, args) do
+          update_config!
+          perform(action, "action", args)
+        end
       end
     end
 
@@ -275,6 +286,7 @@ module Kitchen
       desc: "Run the converge and verify with debugging enabled."
     test_base_path
     log_options
+    run_options
     # Runs a full test cycle (destroy, create, converge, setup, verify,
     # destroy) against one or more instances.
     #
@@ -282,9 +294,11 @@ module Kitchen
     #   all instances when empty
     # @return [void]
     def test(*args)
-      update_config!
-      ensure_initialized
-      perform("test", "test", args)
+      with_run_record("test", args) do
+        update_config!
+        ensure_initialized
+        perform("test", "test", args)
+      end
     end
 
     desc "login INSTANCE|REGEXP", "Log in to one instance"
@@ -307,9 +321,11 @@ module Kitchen
     method_option :all_sessions,
       type: :boolean,
       desc: "Print logs from all instance sessions; defaults to all instances"
+    method_option :run_id,
+      desc: "Select the events from one exact Kitchen invocation"
     method_option :format,
       default: "text",
-      desc: "Output format (ndjson, text)"
+      desc: "Output format (ndjson, text, brief)"
     method_option :follow,
       aliases: "-f",
       type: :boolean,
@@ -431,6 +447,24 @@ module Kitchen
       Kitchen.logger
     end
 
+    def with_run_record(action, args)
+      retain = options[:retain_runs]
+      retain = %w{1 true yes}.include?(ENV["KITCHEN_RETAIN_RUNS"].to_s.downcase) if retain.nil?
+      return yield unless retain || options[:run_id_file]
+
+      require_relative "run_record"
+
+      selector = action == "test" ? args : args.take(1)
+      record = RunRecord.new(command: action, selector:, id_file: options[:run_id_file],
+        retained_at: retain ? @config.log_root : nil)
+      @config.run_record = record if record.retaining?
+      result = yield
+      completed = true
+      result
+    ensure
+      record&.finish(completed ? "passed" : "failed", exception: $!)
+    end
+
     # Update and finalize options for logging, concurrency, and other concerns.
     #
     # @api private
@@ -452,6 +486,12 @@ module Kitchen
         log_level,
         log_overwrite
       )
+
+      if @config.run_record
+        Kitchen.logger.structured_logdev.event_observer = ->(event, payload) do
+          @config.run_record.record(payload) unless event[:instance]
+        end
+      end
 
       update_parallel!
     end

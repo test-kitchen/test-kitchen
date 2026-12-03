@@ -29,6 +29,11 @@ module Kitchen
       def call
         validate_format!
         validate_level!
+        if options[:run_id] || options[:format] == "brief"
+          emit_run
+          return
+        end
+
         if options[:all_sessions]
           emit_all_session_logs
           return
@@ -48,6 +53,31 @@ module Kitchen
       end
 
       private
+
+      def emit_run
+        if options[:follow] || options[:session_id] || options[:all_sessions]
+          raise UserError, "Run reports cannot be combined with --follow, --session-id or --all-sessions"
+        end
+
+        require_relative "../run_report"
+        report = RunReport.new(config.log_root, args.first)
+        run_id = options[:run_id] || report.latest_run_id
+        raise UserError, "No recorded Kitchen run matches the requested instances" unless run_id
+
+        if options[:format] == "brief"
+          brief = report.brief(run_id) { |event| level_match?(event) }
+          raise UserError, "No structured logs found for Kitchen run #{RunReport.line(run_id)}" unless brief
+
+          puts brief
+        else
+          found = false
+          report.each_event(run_id) do |event, _path|
+            found = true
+            puts format_event(event) if level_match?(event)
+          end
+          raise UserError, "No structured logs found for Kitchen run #{RunReport.line(run_id)}" unless found
+        end
+      end
 
       def emit_all_session_logs
         log_paths = all_session_log_paths
@@ -173,9 +203,9 @@ module Kitchen
       end
 
       def validate_format!
-        return if [nil, "ndjson", "text"].include?(options[:format])
+        return if [nil, "ndjson", "text", "brief"].include?(options[:format])
 
-        die "Invalid logs format `#{options[:format]}'; use ndjson or text"
+        die "Invalid logs format `#{options[:format]}'; use ndjson, text or brief"
       end
 
       def validate_level!
