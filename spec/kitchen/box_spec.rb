@@ -245,7 +245,7 @@ describe "remote box archives" do
           ensure
             client.close
           end
-        rescue OpenSSL::SSL::SSLError
+        rescue OpenSSL::SSL::SSLError, Errno::ECONNRESET
           raise unless response == :rejected_tls_handshake
         end
       end
