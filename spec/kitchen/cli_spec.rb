@@ -52,6 +52,39 @@ module Kitchen
       end
     end
 
+    describe "snapshot export" do
+      it "invokes the existing driver export command" do
+        instance = stub(name: "default-ubuntu-2404")
+        Config.any_instance.stubs(:instances).returns(Collection.new([instance]))
+        instance.expects(:package_action)
+
+        capture_io { CLI.start(%w{snapshot export default-ubuntu-2404}) }
+      end
+
+      it "rejects a selector that matches multiple instances before exporting" do
+        ubuntu = stub(name: "default-ubuntu-2404")
+        debian = stub(name: "default-debian-13")
+        Config.any_instance.stubs(:instances).returns(Collection.new([ubuntu, debian]))
+        ubuntu.expects(:package_action).never
+        debian.expects(:package_action).never
+
+        capture_io do
+          error = assert_raises(SystemExit) { CLI.start(%w{snapshot export default}) }
+          _(error.status).must_equal 1
+        end
+      end
+
+      it "lists export in snapshot help" do
+        out, _err = capture_io { CLI.start(%w{snapshot --help}) }
+
+        _(out).must_include "snapshot export INSTANCE|REGEXP"
+      end
+
+      it "removes the old package entry point" do
+        _(CLI.all_commands.key?("package")).must_equal false
+      end
+    end
+
     describe "#update_config!" do
       it "can preserve existing log files for read-only commands" do
         logger = stub(log_overwrite: false)
