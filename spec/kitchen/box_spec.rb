@@ -338,8 +338,10 @@ describe "remote box archives" do
       driver.release_box_source(state)
 
       remote_catalog(url)
+      der_file = File.join(@directory, "box-ca.der")
+      File.binwrite(der_file, tls.cert.to_der)
       output, = capture_io do
-        Kitchen::Box::CLI.start(["doctor", "--manifest", @manifest, "--checksum", "--json", "--ca-file", ca_file])
+        Kitchen::Box::CLI.start(["doctor", "--manifest", @manifest, "--checksum", "--json", "--ca-file", der_file])
       end
       _(JSON.parse(output).first.fetch("checksum_verified")).must_equal true
     end
