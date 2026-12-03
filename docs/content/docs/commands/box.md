@@ -108,9 +108,10 @@ kitchen box repackage SHA256 /path/to/exported.box
 ```
 
 Repackage verifies the copied archive's checksum, preserves the original
-provider payload and metadata, and publishes a private file without
-overwriting an existing destination. Choose a destination outside the cache.
-Neither command contacts the catalogue.
+provider payload and metadata, and refuses to overwrite an existing
+destination. Choose a destination outside the cache. On Unix-like systems,
+the archive uses mode 0600. On Windows, use a destination directory with
+permissions appropriate for the archive. Neither command contacts the catalogue.
 
 ## Download a box from a configured URL
 
