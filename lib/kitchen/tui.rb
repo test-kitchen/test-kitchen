@@ -14,7 +14,7 @@ module Kitchen
 
     attr_reader :project, :screen, :cursor, :marked, :filter, :run_id, :offset,
       :horizontal, :wrap, :expanded, :follow, :notice, :prompt, :query,
-      :plan, :output, :recipe, :highlight, :page, :configuration
+      :plan, :output, :recipe, :highlight, :page, :configuration, :brief
 
     def self.clean(text)
       text.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
@@ -63,9 +63,7 @@ module Kitchen
       return if @next_refresh && now < @next_refresh
 
       @next_refresh = now + 0.35
-      project.instances.each do |instance|
-        project.history(instance).refresh
-      end
+      project.refresh_histories
       checking = project.job
       if (result = project.reap)
         action, status, text = result
@@ -83,11 +81,13 @@ module Kitchen
           @last_output = text
         end
       end
-      if screen == :log
+      if %i{brief log}.include?(screen)
         if follow
           @run_id = runs.last&.id
         elsif !run
-          select_run(runs.reverse.find(&:failure) || runs.last)
+          selected = runs.reverse.find(&:failure) || runs.last
+          @screen = :log unless selected&.failure
+          select_run(selected)
         end
       end
     rescue SystemCallError => e
@@ -119,7 +119,7 @@ module Kitchen
 
     def runs
       instance = focused_instance
-      instance ? project.history(instance).runs.values : []
+      instance ? project.runs(instance) : []
     end
 
     def run
@@ -214,6 +214,7 @@ module Kitchen
       case screen
       when :matrix then matrix_key(key)
       when :log then log_key(key)
+      when :brief then brief_key(key)
       when :plan then plan_key(key)
       when :setup then setup_key(key)
       when :actions then actions_key(key)
@@ -235,7 +236,7 @@ module Kitchen
       when "down", "j" then @cursor = [cursor + 1, [visible_instances.size - 1, 0].max].min
       when "/" then @prompt = { kind: :filter, text: filter.dup }
       when " " then toggle_mark
-      when "l" then open_log(current)
+      when "l" then open_log(current, brief: true)
       when "enter" then open_plan("test")
       when "a" then open_actions(current)
       when "i" then open_config(current)
@@ -258,13 +259,14 @@ module Kitchen
       @marked = marked.include?(name) ? marked - [name] : marked + [name]
     end
 
-    def open_log(instance)
+    def open_log(instance, brief: false)
       return unless instance
 
       @focus_instance = instance
-      @screen = :log
       @notice = nil
-      select_run(runs.reverse.find(&:failure) || runs.last)
+      selected = runs.reverse.find(&:failure) || runs.last
+      @screen = brief && selected&.failure ? :brief : :log
+      select_run(selected)
     end
 
     def select_run(run)
@@ -273,6 +275,8 @@ module Kitchen
       @follow = false
       @paused_run = nil
       @highlight = @jump = run&.failure
+      @brief = nil
+      @brief = project.brief(focused_instance, run.id) if screen == :brief && run
     end
 
     def step_failure(direction)
@@ -310,7 +314,22 @@ module Kitchen
       return if instances.empty?
 
       @cursor = ((instances.index(focused_instance) || 0) + direction) % instances.size
-      open_log(instances[cursor])
+      open_log(instances[cursor], brief: screen == :brief)
+    end
+
+    def brief_key(key)
+      case key
+      when "enter", "l"
+        @screen = :log
+        @offset = 0
+        jump(run.failure) if run&.failure
+      when "[" then step_failure(-1)
+      when "]" then step_failure(1)
+      when "tab", "back_tab" then switch_log_instance(key == "tab" ? 1 : -1)
+      when "a" then open_actions(focused_instance)
+      when "i" then open_config(focused_instance)
+      else detail_key(key)
+      end
     end
 
     def log_key(key)
@@ -339,6 +358,11 @@ module Kitchen
         @horizontal = 0
       when "z" then @expanded = !expanded
       when "tab", "back_tab" then switch_log_instance(key == "tab" ? 1 : -1)
+      when "b"
+        if run&.failure
+          @screen = :brief
+          select_run(run)
+        end
       when "c" then open_detail(:compare)
       when "a" then open_actions(focused_instance)
       when "i" then open_config(focused_instance)
@@ -481,7 +505,7 @@ module Kitchen
 
     def detail_key(key)
       case key
-      when "esc" then restore_detail
+      when "esc" then screen == :brief ? back_to_matrix : restore_detail
       when "up", "k" then move_offset(-1)
       when "down", "j" then move_offset(1)
       when "page_up" then move_offset(-page)

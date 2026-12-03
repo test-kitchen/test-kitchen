@@ -88,12 +88,20 @@ module Kitchen
         end
       end
 
-      attr_reader :runs, :invalid
+      attr_reader :invalid
 
-      def initialize(path, instance)
+      def initialize(path, instance = nil)
         @path = path
         @instance = instance
         reset
+      end
+
+      def runs
+        runs_for(@instance)
+      end
+
+      def runs_for(instance)
+        @runs.fetch(instance, {})
       end
 
       def refresh
@@ -146,13 +154,17 @@ module Kitchen
           return
         end
 
+        instance = @instance || data["instance"]
+        return unless instance
+
         id = data["kitchen_run_id"] || data["instance_session_id"] || "unassigned"
         id = TUI.clean(id)
         event = Event.new(
           TUI.inline(data["timestamp"]), TUI.inline(data["action"]), TUI.inline(data["level"]),
           TUI.clean(data["message"]), TUI.inline(data["action_id"])
         )
-        (@runs[id] ||= Run.new(id, @instance)).append(event)
+        runs = (@runs[instance] ||= {})
+        (runs[id] ||= Run.new(id, instance)).append(event)
       rescue JSON::ParserError
         @invalid += 1
       end
