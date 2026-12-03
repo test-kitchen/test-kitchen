@@ -227,6 +227,8 @@ describe "remote box archives" do
         responses.map do |response|
           client = listener.accept
           begin
+            flunk "Expected TLS handshake rejection" if response == :rejected_tls_handshake
+
             request = client.gets
             loop do
               header = client.gets
@@ -239,7 +241,7 @@ describe "remote box archives" do
             client.close
           end
         rescue OpenSSL::SSL::SSLError
-          raise unless response.nil?
+          raise unless response == :rejected_tls_handshake
         end
       end
       yield "#{tls ? "https" : "http"}://127.0.0.1:#{server.addr[1]}/archive.box"
@@ -345,7 +347,7 @@ describe "remote box archives" do
 
   it "requires valid certificate trust and keeps checking hostnames with custom CAs" do
     tls, ca_file = tls_fixture
-    serve(nil, nil, tls: tls) do |url|
+    serve(:rejected_tls_handshake, :rejected_tls_handshake, tls: tls) do |url|
       destination = File.join(@directory, "no-archive.box")
       error = assert_raises(Kitchen::UserError) { Kitchen::Box::RemoteArchive.new(url).download(destination) }
       _(error.message).must_include "SSLError"
