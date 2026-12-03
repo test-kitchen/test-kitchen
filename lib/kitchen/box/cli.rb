@@ -71,14 +71,22 @@ module Kitchen
         print_update(result)
       end
 
-      desc "prune --dry-run", "Show unused local archives and how much space they occupy"
+      desc "prune", "Preview or remove unused archives from the local cache"
       option :dry_run, type: :boolean, desc: "Preview without changing the cache"
+      option :apply, type: :boolean, desc: "Remove unused archives matching the filters"
       option :cache, type: :string, desc: "Cache directory (or KITCHEN_BOX_CACHE)"
       def prune
-        raise UserError, "Use kitchen box prune --dry-run to preview cache cleanup" unless options[:dry_run]
+        if !!options[:dry_run] == !!options[:apply]
+          raise UserError, "Choose exactly one of --dry-run or --apply"
+        end
 
         cache = Cache.new(options[:cache])
-        plan = cache.prune_plan(**filters)
+        if options[:apply]
+          print_pruned(cache, cache.prune(manifest: manifest_path, **filters))
+          return
+        end
+
+        plan = cache.prune_plan(manifest: manifest_path, **filters)
         if options[:json]
           puts JSON.pretty_generate(plan.merge(cache: cache.root, dry_run: true))
         else
@@ -90,7 +98,24 @@ module Kitchen
         end
       end
 
+      desc "remove SHA256", "Remove one unused archive from the local cache"
+      option :cache, type: :string, desc: "Cache directory (or KITCHEN_BOX_CACHE)"
+      def remove(sha256)
+        cache = Cache.new(options[:cache])
+        print_pruned(cache, cache.prune(sha256: sha256, manifest: manifest_path, **filters))
+      end
+
       private
+
+      def print_pruned(cache, result)
+        if options[:json]
+          puts JSON.pretty_generate(result.merge(cache: cache.root, dry_run: false))
+        else
+          result.fetch(:removed).each { |row| puts "Removed  #{box_label(row)}" }
+          result.fetch(:protected).each { |row| puts "Keep     #{box_label(row)}  (#{row.fetch(:reason)})" }
+          puts "Reclaimed #{result.fetch(:reclaimed_bytes)} bytes."
+        end
+      end
 
       def update_selection
         current = options[:version]
@@ -120,7 +145,11 @@ module Kitchen
       end
 
       def catalog
-        Catalog.new(options[:manifest] || ENV[Catalog::ENV_KEY])
+        Catalog.new(manifest_path)
+      end
+
+      def manifest_path
+        options[:manifest] || ENV[Catalog::ENV_KEY]
       end
 
       def selected_entries(source)
