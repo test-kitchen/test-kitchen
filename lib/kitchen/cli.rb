@@ -277,6 +277,9 @@ module Kitchen
         [Future DEPRECATION, use --concurrency]
         Run a test against all matching instances concurrently.
       DESC
+    method_option :exact,
+      type: :boolean,
+      desc: "Treat selectors as exact instance names."
     method_option :destroy,
       aliases: "-d",
       default: "passing",

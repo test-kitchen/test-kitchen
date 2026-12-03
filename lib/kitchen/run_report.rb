@@ -192,6 +192,7 @@ module Kitchen
         @cleanup = false if message == "Testing <#{@name}>"
         @finished ||= message.start_with?("Finished testing <#{@name}> ")
         @warnings += 1 if visible && event["level"] == "warn"
+        record_test_outcome(event["test_outcome"], message, visible)
         action = event["action"]
         return unless FINISHED.key?(action)
 
@@ -209,13 +210,13 @@ module Kitchen
       end
 
       def passed?
-        @finished && !failed?
+        !failed? && (@test_outcome == "passed" || (@test_outcome.nil? && @finished))
       end
 
       def render(finished)
         status = if failed?
                    "FAIL (#{@failure.first})"
-                 elsif finished || @finished
+                 elsif passed? || (finished && @test_outcome.nil?)
                    "PASS"
                  else
                    "UNKNOWN"
@@ -229,6 +230,17 @@ module Kitchen
       end
 
       private
+
+      def record_test_outcome(outcome, message, visible)
+        return unless %w{running passed failed}.include?(outcome)
+
+        @test_outcome = outcome
+        return unless outcome == "failed"
+
+        key = ["test", nil]
+        @failure ||= key
+        @evidence[key] ||= RunReport.line(message) if visible
+      end
 
       def record_error(phase, action, message, action_id, visible)
         key = [phase, action_id]

@@ -37,11 +37,22 @@ module Kitchen
         banner "Starting Test Kitchen (v#{Kitchen::VERSION})"
         elapsed = Benchmark.measure do
           destroy_mode = options[:destroy].to_sym
-          results = parse_subcommand(args.join("|"))
+          results = options[:exact] ? exact_instances : parse_subcommand(args.join("|"))
 
           run_action(:test, results, destroy_mode)
         end
         banner "Test Kitchen is finished. #{Util.duration(elapsed.real)}"
+      end
+
+      private
+
+      def exact_instances
+        raise UserError, "Provide at least one instance name with --exact." if args.empty?
+
+        instances = config.instances
+        args.uniq.map do |name|
+          instances.get(name) || raise(UserError, "No instance named #{name.inspect}, try running `kitchen list`.")
+        end
       end
     end
   end
