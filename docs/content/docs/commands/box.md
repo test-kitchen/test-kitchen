@@ -166,3 +166,12 @@ of the registry origin. The document must name the requested box and identify
 the archive's provider, architecture and SHA-256. Kitchen selects the native
 architecture, ignores withdrawn versions, and verifies the archive before
 import. The byte count is checked when metadata supplies it.
+
+
+The update commands also accept `--registry` or `--metadata-url` in place of
+`--manifest`. For example:
+
+```sh
+kitchen box outdated --registry https://boxes.example.com --name bento/ubuntu-24.04 --provider utm --version 202510.26.0
+kitchen box update --registry https://boxes.example.com --name bento/ubuntu-24.04 --provider utm --version 202510.26.0
+```

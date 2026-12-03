@@ -475,6 +475,29 @@ describe "remote box archives" do
     _(requests).must_equal ["/archive.box", "/payload.box", "/payload.box"]
   end
 
+  it "checks registry versions and prefetches from explicit metadata without acquiring a lease" do
+    metadata = lambda do |port|
+      artifact = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
+        checksum: @digest, url: "http://127.0.0.1:#{port}/new.box" }
+      body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "2", providers: [artifact] }])
+      "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+    end
+    requests = serve(metadata, metadata, "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      registry = url.delete_suffix("/archive.box")
+      args = %w{--name fixture/ubuntu --provider utm --version 1 --json}
+
+      output, = capture_io { Kitchen::Box::CLI.start(["outdated", "--registry", registry, *args]) }
+      _(JSON.parse(output).values_at("outdated", "latest_version")).must_equal [true, "2"]
+      refute File.exist?(@cache.root)
+
+      output, = capture_io { Kitchen::Box::CLI.start(["update", "--metadata-url", url, "--cache", @cache.root, *args]) }
+      _(JSON.parse(output).fetch("cached")).must_equal true
+      _(@cache.prune_plan.fetch(:removable).first.fetch(:sha256)).must_equal @digest
+      _(@cache.prune_plan.fetch(:protected)).must_be_empty
+    end
+    _(requests).must_equal ["/api/v1/box/fixture/ubuntu", "/archive.box", "/new.box"]
+  end
+
   it "fails closed when explicit metadata advertises an unsupported checksum" do
     body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1",
       providers: [{ name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "md5" }] }])
