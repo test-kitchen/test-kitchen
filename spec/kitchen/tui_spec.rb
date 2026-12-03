@@ -26,8 +26,8 @@ describe Kitchen::TUI do
     @project.instances.first
   end
 
-  def emit(path, message, id: "previous", level: "info", phase: "verify", time: "2026-12-03T12:00:00Z", action: "example")
-    event = { kitchen_run_id: id, instance_session_id: "same-vm", timestamp: time,
+  def emit(path, message, id: "previous", level: "info", phase: "verify", time: "2026-12-03T12:00:00Z", action: "example", instance: "default-local")
+    event = { instance:, kitchen_run_id: id, instance_session_id: "same-vm", timestamp: time,
               action: phase, action_id: action, level:, message: }
     File.open(path, "a") { |file| file.puts(JSON.generate(event)) }
   end
@@ -65,6 +65,8 @@ describe Kitchen::TUI do
     @project.history(instance).refresh
     @app.refresh
     assert_equal "previous", @app.run_id
+    assert_equal :brief, @app.screen
+    @app.handle("enter")
     refute_includes capture(150, 43), "Run history"
     assert_includes capture(215, 64), "Run history"
     @app.handle("t")
@@ -167,6 +169,7 @@ describe Kitchen::TUI do
     emit(instance.structured_log_path, "continuation", id: "new")
     @project.history(instance).refresh
     @app.handle("l")
+    @app.handle("enter")
     narrow = capture(95, 42)
     assert_includes narrow, "Paused"
     @app.handle("[")
@@ -214,6 +217,7 @@ describe Kitchen::TUI do
   it "runs recovery and diagnostic commands against the current instance and displays their output" do
     instance = failed_history
     @app.handle("l")
+    @app.handle("enter")
     @app.handle("a")
     assert_includes capture(135, 25), "Reachability unknown"
     @app.handle("v")
@@ -294,6 +298,63 @@ describe Kitchen::TUI do
     instance.logger.structured_logdev.expects(:close)
     @project.close
     assert_empty @project.instances
+  end
+
+  it "opens the CLI-format brief and jumps to the same failure in the full log" do
+    failed_history
+    @app.handle("l")
+    assert_equal :brief, @app.screen
+    assert_equal "new", @app.run_id
+    text = capture(100, 30)
+    assert_includes text, "Result: FAIL"
+    assert_includes text, "[Enter] Full log at failure"
+    assert_includes text, "default-local: FAIL (verify)"
+    @app.handle("[")
+    assert_equal "previous", @app.run_id
+    assert_includes capture(100, 30), "Kitchen run previous"
+    @app.handle("]")
+    @app.handle("enter")
+    assert_equal :log, @app.screen
+    assert_equal "new", @app.run_id
+    assert_equal 3, @app.highlight
+    assert_includes capture(110, 30), "This is a long line:"
+    @app.handle("b")
+    assert_equal :brief, @app.screen
+    @app.handle("esc")
+    assert_equal :matrix, @app.screen
+  end
+
+  it "opens a retained failure after the ordinary instance log has been overwritten" do
+    instance = complete_setup
+    emit(instance.structured_log_path, "Finished verifying <default-local> (1s).", id: "latest", time: "2026-12-03T12:02:00Z")
+    archived = "b61417d2-207c-4a3a-bc97-93cd53c9ec91"
+    directory = File.join(@root, ".kitchen", "logs", "runs", archived)
+    FileUtils.mkdir_p(directory)
+    events = File.join(directory, "events.ndjson")
+    emit(events, "Verify failed on instance <other>.", id: archived, level: "error", instance: "other")
+    emit(events, "TLS listener is closed", id: archived, level: "error")
+    emit(events, "Verify failed on instance <default-local>.", id: archived, level: "error")
+    File.write(File.join(directory, "run.json"), JSON.generate({
+      "run_id" => archived, "command" => "test", "selector" => "all", "started_at" => "2026-12-03T12:00:00Z", "result" => "failed",
+    }))
+    @app.refresh
+    @app.handle("l")
+    assert_equal :brief, @app.screen
+    assert_equal archived, @app.run_id
+    assert_includes capture(100, 30), "Error: TLS listener is closed"
+    @app.handle("enter")
+    assert_equal 0, @app.highlight
+    assert_includes capture(100, 30), "TLS listener is closed"
+    assert_equal 2, @app.run.events.size
+  end
+
+  it "opens the ordinary full log when the instance has no failed run" do
+    instance = complete_setup
+    emit(instance.structured_log_path, "Finished testing <default-local> (1s).")
+    @project.refresh_histories
+    @app.handle("l")
+    assert_equal :log, @app.screen
+    assert_includes capture(100, 30), "Finished testing"
   end
 
 end

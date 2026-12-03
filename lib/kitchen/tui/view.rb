@@ -86,7 +86,7 @@ module Kitchen
           marked = @app.marked.include?(instance.name)
           row = " #{marked ? "*" : " "} #{fit(instance.name, name_width)}"
           if columns
-            phases = project.history(instance).runs.values.last&.phases || {}
+            phases = project.runs(instance).last&.phases || {}
             row += "  #{PHASES.map { |phase| (phases[phase] || "—").ljust(10) }.join}"
           end
           state = project.status(instance)
@@ -237,6 +237,9 @@ module Kitchen
 
       def draw_detail(area)
         title, lines = case @app.screen
+                       when :brief
+                         report = @app.brief || "Brief report unavailable for this run."
+                         ["Failed run · #{@app.focused_instance.name}", report.lines.flat_map { |text| wrap(text.chomp, area.width - 1) }]
                        when :plan then ["Run preview", plan_lines]
                        when :actions then ["Instance actions", action_lines]
                        when :config then ["Instance configuration", @app.configuration]
@@ -294,7 +297,10 @@ module Kitchen
                   " Filter: suite:NAME platform:NAME status:STATE   [g] Reload   [x] Last failed command output   [q] Quit"]
                when :log
                  [" [↑↓ / PgUp / PgDn] Scroll   [/] Search   [n/N] Match   [e/E] Error   [p/P] Phase   [f] First error",
-                  " [ / ] Failures   [t] Follow   [z] Maximise   [c] Compare   [a] Actions   [i] Config   [Tab] Instance   [Esc] Matrix"]
+                  " [ / ] Failures   [t] Follow   [z] Maximise   [b] Brief   [c] Compare   [a] Actions   [i] Config   [Tab] Instance   [Esc] Matrix"]
+               when :brief
+                 [" [Enter] Full log at failure   [↑↓] Scroll   [ / ] Failures",
+                  " [a] Actions   [i] Config   [Tab] Instance   [Esc] Matrix"]
                when :plan then [" [y] Run   [↑↓] Scroll   [Esc] Back"]
                when :setup then [" [↑↓] Recipe   [Enter] Write configuration   [q] Quit"]
                else [" [↑↓ / PgUp / PgDn] Scroll   [Esc] Back"]
