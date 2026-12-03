@@ -13,8 +13,8 @@ module Kitchen
         box = config[:box]
         return File.expand_path(box, config[:kitchen_root]) if box.is_a?(String)
 
-        source, entry, cache = catalog_box(provider)
         reference = state[:box_cache_lease]
+        source, entry, cache = catalog_box(provider, digest: reference&.fetch(:digest))
         if reference && (reference[:root] != cache.root || reference[:digest] != entry.fetch("sha256"))
           raise ActionFailed, "Run kitchen destroy before changing the cached box or cache location for this instance"
         end
@@ -50,16 +50,21 @@ module Kitchen
         raise ActionFailed, e.message
       end
 
-      def catalog_box(provider)
+      def catalog_box(provider, digest: nil)
         box = config[:box]
-        unless box.is_a?(Hash) && %i{name version}.all? { |key| box[key].is_a?(String) && !box[key].empty? }
-          raise ActionFailed, "Set driver.box to a local path or a map with name and an exact version"
+        unless box.is_a?(Hash) && box[:name].is_a?(String) && !box[:name].empty? &&
+            (box.keys & %i{version version_requirement}).size == 1
+          raise ActionFailed, "Set driver.box to a local path or a map with name and either an exact version or version_requirement"
         end
 
         manifest = config[:box_manifest] || ENV[Catalog::ENV_KEY]
         manifest = File.expand_path(manifest, config[:kitchen_root]) unless manifest.to_s.empty?
         source = Catalog.new(manifest)
-        entry = source.find(name: box[:name], version: box[:version], provider: provider)
+        entry = if box.key?(:version_requirement)
+                  source.find_compatible(name: box[:name], requirement: box[:version_requirement], provider: provider, digest: digest)
+                else
+                  source.find(name: box[:name], version: box[:version], provider: provider)
+                end
         [source, entry, Cache.new(config[:box_cache])]
       end
     end

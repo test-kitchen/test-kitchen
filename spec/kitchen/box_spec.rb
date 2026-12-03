@@ -46,6 +46,22 @@ describe Kitchen::Box::Catalog do
     assert_raises(Kitchen::UserError) { resolve(source, version: "latest") }
   end
 
+  it "selects the newest compatible stable version for the requested provider and architecture" do
+    first = @entry.merge("version" => "1.2.9")
+    latest = @entry.merge("version" => "1.2.10", "sha256" => "a" * 64)
+    source = catalog(first, latest, @entry.merge("version" => "1.3.0.pre"),
+      @entry.merge("version" => "1.5.0", "architecture" => "amd64"),
+      @entry.merge("version" => "1.6.0", "provider" => "virtualbox"),
+      @entry.merge("version" => "nightly"))
+    selection = { name: @entry["name"], provider: "parallels", architecture: "arm64" }
+
+    _(source.find_compatible(**selection, requirement: ">= 1.2, < 2")).must_equal latest
+    _(source.find_compatible(**selection, requirement: ">= 1.2, < 2", digest: first["sha256"])).must_equal first
+    _(source.find_compatible(**selection, requirement: ">= 1.3.0.pre, < 2")["version"]).must_equal "1.3.0.pre"
+    assert_raises(Kitchen::UserError) { source.find_compatible(**selection, requirement: "~> 2.0") }
+    assert_raises(Kitchen::UserError) { source.find_compatible(**selection, requirement: ">= 1.2,") }
+  end
+
   it "rejects duplicate identities and paths that escape the manifest directory" do
     assert_raises(Kitchen::UserError) { catalog(@entry, @entry.dup) }
     assert_raises(Kitchen::UserError) { catalog(@entry.merge("file" => "../outside.box")) }
@@ -492,6 +508,38 @@ describe Kitchen::Box::Source do
 
       driver.config[:box] = { name: "bento/ubuntu-24.04" }
       _(assert_raises(Kitchen::ActionFailed) { driver.box_source("parallels", state) }.message).must_match(/exact version/)
+    end
+  end
+
+  it "keeps a leased version on retry and selects the newer archive for a fresh instance" do
+    Dir.mktmpdir do |directory|
+      source = File.join(directory, "source")
+      Dir.mkdir(source)
+      manifest = File.join(source, "manifest.json")
+      entries = %w{1.0 1.1}.map do |version|
+        file = "#{version}.box"
+        File.write(File.join(source, file), version)
+        { "name" => "ubuntu", "version" => version, "provider" => "utm", "file" => file,
+          "architecture" => Kitchen::Box::Catalog.host_architecture, "bytes" => version.bytesize,
+          "sha256" => Digest::SHA256.hexdigest(version) }
+      end
+      File.write(manifest, JSON.generate(entries.first(1)))
+      driver = driver_class.new({
+        box: { name: "ubuntu", version_requirement: ">= 1.0, < 2" }, kitchen_root: directory,
+        box_manifest: manifest, box_cache: File.join(directory, "cache"),
+      })
+      state = {}
+      first = driver.box_source("utm", state) {}
+      File.write(manifest, JSON.generate(entries))
+      _(driver.box_source("utm", state) { flunk "Unexpected checkpoint" }).must_equal first
+      _(File.read(first)).must_equal "1.0"
+
+      fresh = {}
+      _(File.read(driver.box_source("utm", fresh) {})).must_equal "1.1"
+      driver.release_box_source(state)
+      driver.release_box_source(fresh)
+      _(state).must_be_empty
+      _(fresh).must_be_empty
     end
   end
 

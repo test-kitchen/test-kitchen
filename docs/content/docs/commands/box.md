@@ -29,8 +29,15 @@ archives by default. With `--checksum`, doctor also checks local digests and
 downloads selected remote archives to temporary storage to verify both pins.
 Doctor leaves the driver cache untouched.
 
-Drivers using the shared box library can resolve an exact box version from
-the manifest and copy or download it to the local cache. The cache is keyed
+Drivers using the shared box library can set an exact `driver.box.version` or
+a `driver.box.version_requirement` in the box map. A requirement such as
+`">= 1.2, < 2"` selects the newest matching version for the driver's provider
+and host architecture. To select a prerelease, include a prerelease version in
+the requirement. A retry reuses its leased digest while a fresh instance can
+select a newer matching archive. Keep the leased entry in the manifest for
+retries.
+
+Kitchen copies or downloads the selected archive to the local cache. The cache is keyed
 by SHA-256, and the archive must match both pins before the driver can import
 it. A repeat import reuses a verified cached copy without downloading again.
 Cache location defaults to

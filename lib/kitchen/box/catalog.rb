@@ -61,6 +61,31 @@ module Kitchen
         entry
       end
 
+      def find_compatible(name:, requirement:, provider:, architecture: self.class.host_architecture, digest: nil)
+        unless requirement.is_a?(String) && !requirement.strip.empty?
+          raise UserError, "Box version requirement must be a nonempty string"
+        end
+
+        constraints = Gem::Requirement.new(*requirement.split(",", -1).map(&:strip))
+        compatible = entries(name: name, provider: provider, architecture: architecture).filter_map do |entry|
+          raw_version = entry.fetch("version")
+          next unless Gem::Version.correct?(raw_version)
+          next if digest && entry.fetch("sha256") != digest
+
+          version = Gem::Version.new(raw_version)
+          next if version.prerelease? && !constraints.prerelease?
+          next unless constraints.satisfied_by?(version)
+
+          [version, raw_version, entry]
+        end
+        selected = compatible.max_by { |version, raw_version, _| [version, raw_version] }
+        return selected.last if selected
+
+        raise UserError, "No box matches #{name} #{requirement} (#{provider}/#{architecture}) in #{@manifest}"
+      rescue Gem::Requirement::BadRequirementError
+        raise UserError, "Invalid box version requirement: #{requirement.inspect}"
+      end
+
       def verify(entry, checksum: false)
         raise UserError, "A remote box must be downloaded before it can be used as a local archive" if entry.key?("url")
 
