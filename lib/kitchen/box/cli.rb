@@ -52,6 +52,25 @@ module Kitchen
         exit 1 if results.any? { |entry| entry[:error] }
       end
 
+      desc "outdated", "Compare an exact box version with the newest compatible version"
+      option :requirement, type: :string, default: ">= 0", desc: "Compatible version range"
+      def outdated
+        _, _, result = update_selection
+        print_update(result)
+      end
+
+      desc "update", "Cache the newest compatible archive when it is newer than the supplied version"
+      option :requirement, type: :string, default: ">= 0", desc: "Compatible version range"
+      option :cache, type: :string, desc: "Cache directory (or KITCHEN_BOX_CACHE)"
+      def update
+        source, entry, result = update_selection
+        if result.fetch(:outdated)
+          Cache.new(options[:cache]).prefetch(source, entry)
+          result[:cached] = true
+        end
+        print_update(result)
+      end
+
       desc "prune --dry-run", "Show unused local archives and how much space they occupy"
       option :dry_run, type: :boolean, desc: "Preview without changing the cache"
       option :cache, type: :string, desc: "Cache directory (or KITCHEN_BOX_CACHE)"
@@ -72,6 +91,34 @@ module Kitchen
       end
 
       private
+
+      def update_selection
+        current = options[:version]
+        unless current && !current.strip.empty? && Gem::Version.correct?(current)
+          raise UserError, "Specify a comparable current box version with --version"
+        end
+
+        source = catalog
+        architecture = options[:architecture] || Catalog.host_architecture
+        entry = source.find_compatible(name: options[:name], provider: options[:provider],
+          architecture: architecture, requirement: options[:requirement])
+        newest = entry.fetch("version")
+        result = { name: entry.fetch("name"), provider: entry.fetch("provider"), architecture: architecture,
+                   current_version: current, latest_version: newest, outdated: Gem::Version.new(newest) > Gem::Version.new(current) }
+        [source, entry, result]
+      end
+
+      def print_update(result)
+        if options[:json]
+          puts JSON.pretty_generate(result)
+        elsif result[:cached]
+          puts "Cached #{result.fetch(:name)} #{result.fetch(:latest_version)} for future instances."
+        elsif result.fetch(:outdated)
+          puts "#{result.fetch(:name)} #{result.fetch(:current_version)} has a compatible update to #{result.fetch(:latest_version)}."
+        else
+          puts "#{result.fetch(:name)} #{result.fetch(:current_version)} has no newer compatible version."
+        end
+      end
 
       def catalog
         Catalog.new(options[:manifest] || ENV[Catalog::ENV_KEY])
