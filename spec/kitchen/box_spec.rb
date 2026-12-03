@@ -399,6 +399,25 @@ describe "remote box archives" do
     end
   end
 
+  it "reports the redacted mirror that verified in doctor" do
+    serve("503 Unavailable\r\nContent-Length: 0\r\n\r\n", "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      mirror = url.sub("archive.box", "mirror.box")
+      remote_catalog(url, mirrors: ["#{mirror}?token=private"])
+      output, = capture_io do
+        Kitchen::Box::CLI.start(["doctor", "--manifest", @manifest, "--checksum"])
+      end
+      _(output.strip).must_equal "OK  #{mirror}"
+    end
+  end
+
+  it "does not include source text from malformed JSON in the exception" do
+    File.write(@manifest, '[{"mirrors":[x,"https://example.invalid/?token=secret"]}]')
+    error = assert_raises(Kitchen::UserError) { Kitchen::Box::Catalog.new(@manifest) }
+    _(error.message).must_include "invalid JSON"
+    _(error.message).wont_include "secret"
+    _(error.cause).must_be_nil
+  end
+
   it "rejects malformed and insecure mirror settings before acquisition" do
     primary = "https://example.invalid/archive.box"
     [[], primary, ["http://example.invalid/archive.box"], [{ url: primary }]].each do |mirrors|
