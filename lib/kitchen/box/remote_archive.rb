@@ -23,8 +23,9 @@ module Kitchen
         false
       end
 
-      def initialize(url)
+      def initialize(url, ca_file: nil)
         @url = url
+        @ca_file = ca_file
       end
 
       def download(destination, bytes: nil, max_bytes: nil)
@@ -51,10 +52,22 @@ module Kitchen
 
       private
 
+      def certificate_store
+        @certificate_store ||= OpenSSL::X509::Store.new.tap do |store|
+          raise UserError, "Box download CA bundle must be a readable PEM file" unless File.file?(@ca_file)
+
+          store.set_default_paths
+          store.add_file(@ca_file)
+        end
+      rescue OpenSSL::X509::StoreError, SystemCallError, ArgumentError
+        raise UserError, "Cannot load box download CA bundle as PEM", cause: nil
+      end
+
       def request(uri, destination, bytes, max_bytes)
         proxy = LOOPBACK.include?(uri.hostname) ? nil : :ENV
         http = Net::HTTP.new(uri.hostname, uri.port, proxy)
         http.use_ssl = uri.scheme == "https"
+        http.cert_store = certificate_store if http.use_ssl? && @ca_file
         http.open_timeout = 10
         http.read_timeout = 30
         http.max_retries = 0
