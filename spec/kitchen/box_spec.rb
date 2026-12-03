@@ -3,6 +3,7 @@
 
 require_relative "../spec_helper"
 require "open3"
+require "openssl"
 require "socket"
 require "tmpdir"
 require "kitchen/box/cli"
@@ -219,11 +220,12 @@ describe "remote box archives" do
     FileUtils.remove_entry(@directory)
   end
 
-  def serve(*responses)
+  def serve(*responses, tls: nil)
     TCPServer.open("127.0.0.1", 0) do |server|
+      listener = tls ? OpenSSL::SSL::SSLServer.new(server, tls) : server
       worker = Thread.new do
         responses.map do |response|
-          client = server.accept
+          client = listener.accept
           begin
             request = client.gets
             loop do
@@ -236,15 +238,40 @@ describe "remote box archives" do
           ensure
             client.close
           end
+        rescue OpenSSL::SSL::SSLError
+          raise unless response.nil?
         end
       end
-      yield "http://127.0.0.1:#{server.addr[1]}/archive.box"
+      yield "#{tls ? "https" : "http"}://127.0.0.1:#{server.addr[1]}/archive.box"
       assert worker.join(5), "Expected all loopback requests to reach the server"
       worker.value
     ensure
       worker&.kill
       worker&.join
     end
+  end
+
+  def tls_fixture
+    key = OpenSSL::PKey::EC.generate("prime256v1")
+    certificate = OpenSSL::X509::Certificate.new
+    certificate.version = 2
+    certificate.serial = 1
+    certificate.subject = OpenSSL::X509::Name.parse("/CN=Kitchen box test")
+    certificate.issuer = certificate.subject
+    certificate.public_key = key
+    certificate.not_before = Time.now - 60
+    certificate.not_after = Time.now + 3600
+    extensions = OpenSSL::X509::ExtensionFactory.new(certificate, certificate)
+    certificate.add_extension(extensions.create_extension("basicConstraints", "CA:TRUE", true))
+    certificate.add_extension(extensions.create_extension("subjectAltName", "IP:127.0.0.1"))
+    certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+
+    ca_file = File.join(@directory, "box-ca.pem")
+    File.binwrite(ca_file, certificate.to_pem)
+    context = OpenSSL::SSL::SSLContext.new
+    context.cert = certificate
+    context.key = key
+    [context, ca_file]
   end
 
   def remote_catalog(url, **extra)
@@ -275,6 +302,72 @@ describe "remote box archives" do
     end
     platform = Struct.new(:name).new("ubuntu-24.04")
     driver.new({ box_cache: @cache.root }.merge(config), Struct.new(:platform).new(platform))
+  end
+
+  it "trusts a configured CA for named registry metadata and the selected archive" do
+    tls, ca_file = tls_fixture
+    metadata = lambda do |port|
+      provider = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture,
+                   checksum_type: "sha256", checksum: @digest, url: "https://127.0.0.1:#{port}/payload.box" }
+      body = JSON.generate(name: "test/ubuntu", versions: [{ version: "2.0", providers: [provider] }])
+      "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+    end
+    payload = "200 OK\r\nContent-Length: 3\r\n\r\nbox"
+    requests = serve(metadata, payload, tls: tls) do |url|
+      origin = url.delete_suffix("/archive.box")
+      driver = url_driver(box_registry: origin, box: { name: "test/ubuntu", version: "2.0" },
+        box_download_ca_file: File.basename(ca_file), kitchen_root: @directory)
+      state = {}
+      archive = driver.box_source("utm", state) {}
+      _(File.binread(archive)).must_equal "box"
+      _(state.inspect).wont_include ca_file
+      driver.release_box_source(state)
+    end
+    _(requests).must_equal ["/api/v1/box/test/ubuntu", "/payload.box"]
+  end
+
+  it "checks direct URLs and manifest archives with the same CA option" do
+    tls, ca_file = tls_fixture
+    payload = "200 OK\r\nContent-Length: 3\r\n\r\nbox"
+    serve(payload, payload, tls: tls) do |url|
+      driver = url_driver(box_url: url, box_sha256: @digest, box_download_ca_file: ca_file)
+      state = {}
+      _(File.binread(driver.box_source("utm", state) {})).must_equal "box"
+      driver.release_box_source(state)
+
+      remote_catalog(url)
+      output, = capture_io do
+        Kitchen::Box::CLI.start(["doctor", "--manifest", @manifest, "--checksum", "--json", "--ca-file", ca_file])
+      end
+      _(JSON.parse(output).first.fetch("checksum_verified")).must_equal true
+    end
+  end
+
+  it "requires valid certificate trust and keeps checking hostnames with custom CAs" do
+    tls, ca_file = tls_fixture
+    serve(nil, nil, tls: tls) do |url|
+      destination = File.join(@directory, "no-archive.box")
+      error = assert_raises(Kitchen::UserError) { Kitchen::Box::RemoteArchive.new(url).download(destination) }
+      _(error.message).must_include "SSLError"
+
+      wrong_host = url.sub("127.0.0.1", "localhost")
+      error = assert_raises(Kitchen::UserError) do
+        Kitchen::Box::RemoteArchive.new(wrong_host, ca_file: ca_file).download(destination)
+      end
+      _(error.message).must_include "SSLError"
+      refute File.exist?(destination)
+    end
+  end
+
+  it "rejects an invalid configured bundle before connecting" do
+    ca_file = File.join(@directory, "broken.pem")
+    File.write(ca_file, "invalid")
+    error = assert_raises(Kitchen::UserError) do
+      Kitchen::Box::RemoteArchive.new("https://127.0.0.1:1/archive.box", ca_file: ca_file).download(@manifest)
+    end
+    _(error.message).must_equal "Cannot load box download CA bundle as PEM"
+    _(error.cause).must_be_nil
+    refute File.exist?(@manifest)
   end
 
   it "expands a template and reuses the archive during an unpinned retry" do

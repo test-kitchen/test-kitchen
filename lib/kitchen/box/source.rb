@@ -56,7 +56,7 @@ module Kitchen
         end
         return unless config[:box].nil? && (!config[:box_url].nil? || !config[:box_url_template].nil?)
 
-        UrlSource.new(config, instance.platform.name, provider)
+        UrlSource.new(config, instance.platform.name, provider, ca_file: box_download_ca_file)
       end
 
       def remote_box_archive(source, state, &checkpoint)
@@ -149,7 +149,7 @@ module Kitchen
                  else
                    manifest = config[:box_manifest] || ENV[Catalog::ENV_KEY]
                    manifest = File.expand_path(manifest, config[:kitchen_root]) unless manifest.to_s.empty?
-                   Catalog.new(manifest)
+                   Catalog.new(manifest, ca_file: box_download_ca_file)
                  end
         entry = select_catalog_entry(source, box, provider, digest)
         [source, entry, Cache.new(config[:box_cache])]
@@ -157,10 +157,22 @@ module Kitchen
 
       def registry_for(box)
         if box.key?(:metadata_url) || config[:box_registry]
-          Registry.new(config[:box_registry], metadata_url: box[:metadata_url], mirrors: box[:mirrors])
+          Registry.new(config[:box_registry], metadata_url: box[:metadata_url], mirrors: box[:mirrors],
+            ca_file: box_download_ca_file)
         elsif !box[:mirrors].nil?
           raise UserError, "Set box_registry or box.metadata_url to use box.mirrors"
         end
+      end
+
+      def box_download_ca_file
+        configured = config[:box_download_ca_file]
+        return if configured.nil?
+
+        unless configured.is_a?(String) && !configured.strip.empty? && !configured.include?("\0")
+          raise UserError, "driver.box_download_ca_file must be a PEM file path"
+        end
+
+        File.expand_path(configured, config[:kitchen_root])
       end
 
       def validate_box_selector!(box)
