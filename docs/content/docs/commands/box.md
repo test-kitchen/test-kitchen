@@ -182,3 +182,6 @@ archive while the registry is offline. The retry checks the original selector,
 cache location, lease and archive digest. If the archive is missing or corrupt,
 Kitchen needs live metadata to retrieve the original digest. Destroy the
 instance before changing its registry or version selector.
+
+A lease saved before selector fingerprints were added needs one online retry.
+Kitchen records the current selector only if it resolves to the saved digest.
