@@ -52,7 +52,7 @@ describe Kitchen::Box::Catalog do
     source = catalog(first, latest, @entry.merge("version" => "1.3.0.pre"),
       @entry.merge("version" => "1.5.0", "architecture" => "amd64"),
       @entry.merge("version" => "1.6.0", "provider" => "virtualbox"),
-      @entry.merge("version" => "nightly"))
+      @entry.merge("version" => "nightly"), @entry.merge("version" => " "))
     selection = { name: @entry["name"], provider: "parallels", architecture: "arm64" }
 
     _(source.find_compatible(**selection, requirement: ">= 1.2, < 2")).must_equal latest
@@ -60,6 +60,9 @@ describe Kitchen::Box::Catalog do
     _(source.find_compatible(**selection, requirement: ">= 1.3.0.pre, < 2")["version"]).must_equal "1.3.0.pre"
     assert_raises(Kitchen::UserError) { source.find_compatible(**selection, requirement: "~> 2.0") }
     assert_raises(Kitchen::UserError) { source.find_compatible(**selection, requirement: ">= 1.2,") }
+    assert_raises(Kitchen::UserError) { source.find_compatible(**selection, requirement: "< 1") }
+    assert_raises(Kitchen::UserError) { source.find_compatible(**selection.merge(provider: nil), requirement: ">= 1") }
+    assert_raises(Kitchen::UserError) { source.find_compatible(**selection.merge(architecture: nil), requirement: ">= 1") }
   end
 
   it "rejects duplicate identities and paths that escape the manifest directory" do
