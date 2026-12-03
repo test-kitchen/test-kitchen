@@ -281,6 +281,13 @@ describe "remote box archives" do
     [context, ca_file]
   end
 
+  def registry_metadata_response(archive_url)
+    provider = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture,
+                 checksum_type: "sha256", checksum: @digest, url: archive_url }
+    body = JSON.generate(name: "test/ubuntu", versions: [{ version: "2.0", providers: [provider] }])
+    "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+  end
+
   def remote_catalog(url, **extra)
     File.write(@manifest, JSON.generate([{
       name: "bento/ubuntu-24.04", version: "202510.26.0", provider: "virtualbox",
@@ -313,12 +320,7 @@ describe "remote box archives" do
 
   it "trusts a configured CA for named registry metadata and the selected archive" do
     tls, ca_file = tls_fixture
-    metadata = lambda do |port|
-      provider = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture,
-                   checksum_type: "sha256", checksum: @digest, url: "https://127.0.0.1:#{port}/payload.box" }
-      body = JSON.generate(name: "test/ubuntu", versions: [{ version: "2.0", providers: [provider] }])
-      "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
-    end
+    metadata = ->(port) { registry_metadata_response("https://127.0.0.1:#{port}/payload.box") }
     payload = "200 OK\r\nContent-Length: 3\r\n\r\nbox"
     requests = serve(metadata, payload, tls: tls) do |url|
       origin = url.delete_suffix("/archive.box")
@@ -361,12 +363,7 @@ describe "remote box archives" do
     payload = "200 OK\r\nContent-Length: 3\r\n\r\nbox"
 
     serve(payload, tls: tls, request_headers: mirror_headers) do |mirror_url|
-      metadata = lambda do |port|
-        provider = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture,
-                     checksum_type: "sha256", checksum: @digest, url: "https://127.0.0.1:#{port}/private.box" }
-        body = JSON.generate(name: "test/ubuntu", versions: [{ version: "2.0", providers: [provider] }])
-        "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
-      end
+      metadata = ->(port) { registry_metadata_response("https://127.0.0.1:#{port}/private.box") }
       same_origin_redirect = "302 Found\r\nLocation: /resolved.box\r\nContent-Length: 0\r\n\r\n"
       redirect = "302 Found\r\nLocation: #{mirror_url}\r\nContent-Length: 0\r\n\r\n"
       serve(metadata, same_origin_redirect, redirect, tls: tls, request_headers: registry_headers) do |url|
@@ -403,6 +400,20 @@ describe "remote box archives" do
       error = assert_raises(Kitchen::UserError) { registry.catalog("test/ubuntu") }
       _(error.message).must_include "requires HTTPS"
     end
+  end
+
+  it "rejects invalid byte sequences as Kitchen credential errors" do
+    invalid = "secret\xff".b.force_encoding("UTF-8")
+    origin = "https://127.0.0.1:1"
+    error = assert_raises(Kitchen::UserError) { Kitchen::Box::Registry.new(origin, token_env: invalid) }
+    _(error.message).must_equal "Registry token setting must name an environment variable"
+
+    env = "KITCHEN_TEST_BOX_REGISTRY_BEARER"
+    registry = Kitchen::Box::Registry.new(origin, token_env: env)
+    ENV.stubs(:[]).with(env).returns(invalid)
+    error = assert_raises(Kitchen::UserError) { registry.catalog("test/ubuntu") }
+    _(error.message).must_include "must hold a valid bearer token"
+    _(error.message).wont_include "secret"
   end
 
   it "requires valid certificate trust and keeps checking hostnames with custom CAs" do

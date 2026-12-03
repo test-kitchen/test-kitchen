@@ -15,7 +15,7 @@ module Kitchen
         if !mirrors.nil? && !Catalog.valid_mirrors?(mirrors)
           raise UserError, "Registry archive mirrors must be a nonempty list of supported URLs"
         end
-        if !token_env.nil? && (!token_env.is_a?(String) || !/\A[A-Za-z_][A-Za-z0-9_]*\z/.match?(token_env))
+        if !token_env.nil? && (!token_env.is_a?(String) || !token_env.ascii_only? || !/\A[A-Za-z_][A-Za-z0-9_]*\z/.match?(token_env))
           raise UserError, "Registry token setting must name an environment variable"
         end
 
@@ -57,7 +57,7 @@ module Kitchen
         raise UserError, "Registry bearer authentication requires HTTPS" unless uri.scheme == "https"
 
         token = ENV[@token_env]
-        unless token && %r{\A[A-Za-z0-9._~+/-]+=*\z}.match?(token)
+        unless token&.ascii_only? && %r{\A[A-Za-z0-9._~+/-]+=*\z}.match?(token)
           raise UserError, "The configured registry token environment variable must hold a valid bearer token"
         end
 
