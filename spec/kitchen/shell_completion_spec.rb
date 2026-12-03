@@ -86,8 +86,7 @@ describe "Installed Kitchen shell completion" do
     ensure
       begin
         Process.kill("KILL", pid)
-        Process.wait(pid)
-      rescue Errno::ESRCH, Errno::ECHILD
+      rescue Errno::ESRCH
         # The shell exited on its own.
       end
     end
