@@ -81,9 +81,11 @@ module Kitchen
             end
             next unless artifact["architecture"].is_a?(String) && !artifact["architecture"].empty?
 
-            entry = { "name" => name, "version" => version["version"], "provider" => artifact["name"],
+            entry = {
+              "name" => name, "version" => version["version"], "provider" => artifact["name"],
               "architecture" => artifact["architecture"], "url" => artifact["url"], "checksum_type" => artifact["checksum_type"],
-              "sha256" => artifact["checksum"], "bytes" => artifact["bytes"] }
+              "sha256" => artifact["checksum"], "bytes" => artifact["bytes"]
+            }
             entry["mirrors"] = @mirrors if @mirrors
             entry
           end

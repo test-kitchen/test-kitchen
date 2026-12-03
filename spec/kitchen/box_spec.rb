@@ -446,8 +446,10 @@ describe "remote box archives" do
         include Kitchen::Box::Source
         public :box_source, :release_box_source
       end
-      driver = driver_class.new({ box: { name: "fixture/ubuntu", version_requirement: ">= 1, < 2",
-        mirrors: ["#{url}?mirror=first", "#{url}?mirror=second"] },
+      box = {
+        name: "fixture/ubuntu", version_requirement: ">= 1, < 2", mirrors: ["#{url}?mirror=first", "#{url}?mirror=second"]
+      }
+      driver = driver_class.new({ box: box,
         box_registry: url.delete_suffix("/archive.box"), box_cache: @cache.root })
       state = {}
       path = driver.box_source("utm", state) {}
