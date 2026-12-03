@@ -27,6 +27,12 @@ instance checkpoint
 managed VM
 : a virtual machine created for a Test Kitchen instance and owned by its driver for teardown
 
+project status
+: the saved lifecycle state and available backend state of the instances configured for the current project
+
+provider inventory
+: the resources reported by a selected provider, which may include resources outside the current project
+
 recovery locator
 : information a driver can use to find the VM from an unfinished create action
 
