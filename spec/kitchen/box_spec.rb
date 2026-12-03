@@ -534,6 +534,21 @@ describe Kitchen::Box::Cache do
     _(File.read(@cache.fetch(@catalog, @entry, token))).must_equal "box"
   end
 
+  it "preserves a cached archive when it is also beside the configured source manifest" do
+    path = @cache.prefetch(@catalog, @entry)
+    manifest = File.join(File.dirname(path), "source.json")
+    File.write(manifest, JSON.generate([@entry.merge("file" => "archive.box")]))
+    kitchen = File.expand_path("../../bin/kitchen", __dir__)
+    env = { "KITCHEN_BOX_MANIFEST" => manifest }
+    _, error, status = Open3.capture3(env, RbConfig.ruby, kitchen, "box", "prune", "--apply",
+      "--cache", @cache.root, chdir: @directory)
+
+    refute status.success?
+    _(error).must_include "outside the manifest directory"
+    _(File.read(path)).must_equal "box"
+    assert File.file?(manifest)
+  end
+
   it "rechecks a lease acquired after the prune preview under the entry lock" do
     path = @cache.prefetch(@catalog, @entry)
     catalog, entry, token = @catalog, @entry, SecureRandom.uuid
