@@ -9,6 +9,7 @@ group :test do
   gem "countloc",  "~> 0.4"
   gem "cucumber",  ">= 9.2", "< 13"
   gem "fakefs",    "~> 3.0"
+  gem "fiddle", platforms: :windows # FakeFS loads Reline's Windows backend.
   gem "maruku",    "~> 0.7"
   gem "minitest",  "~> 6.0", "< 6.2"
   gem "mocha",     "~> 3.0"
