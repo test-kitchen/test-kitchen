@@ -54,13 +54,14 @@ module Kitchen
 
       def certificate_store
         @certificate_store ||= OpenSSL::X509::Store.new.tap do |store|
-          raise UserError, "Box download CA bundle must be a readable PEM file" unless File.file?(@ca_file)
+          raise UserError, "Box download CA certificates must be in a readable file" unless File.file?(@ca_file)
 
+          certificates = OpenSSL::X509::Certificate.load_file(@ca_file)
           store.set_default_paths
-          store.add_file(@ca_file)
+          certificates.each { |certificate| store.add_cert(certificate) }
         end
-      rescue OpenSSL::X509::StoreError, SystemCallError, ArgumentError
-        raise UserError, "Cannot load box download CA bundle as PEM", cause: nil
+      rescue OpenSSL::X509::CertificateError, OpenSSL::X509::StoreError, SystemCallError, ArgumentError
+        raise UserError, "Cannot load box download CA certificates", cause: nil
       end
 
       def request(uri, destination, bytes, max_bytes)

@@ -168,11 +168,13 @@ module Kitchen
         configured = config[:box_download_ca_file]
         return if configured.nil?
 
-        unless configured.is_a?(String) && !configured.strip.empty? && !configured.include?("\0")
-          raise UserError, "driver.box_download_ca_file must be a PEM file path"
+        unless configured.is_a?(String) && !configured.strip.empty?
+          raise UserError, "driver.box_download_ca_file must be a certificate file path"
         end
 
         File.expand_path(configured, config[:kitchen_root])
+      rescue ArgumentError
+        raise UserError, "Invalid file path in driver.box_download_ca_file", cause: nil
       end
 
       def validate_box_selector!(box)

@@ -206,9 +206,9 @@ Kitchen records the current selector only if it resolves to the saved digest.
 
 ## Trust a CA for box downloads
 
-Set `driver.box_download_ca_file` to a PEM bundle when your HTTPS box source
-uses a private certificate authority. Relative paths are resolved from the
-Kitchen project root. The bundle adds to the default CA trust for registry
+Set `driver.box_download_ca_file` to a PEM bundle or DER certificate when your
+HTTPS box source uses a private certificate authority. Kitchen resolves relative
+paths from the project root. The file adds to the default CA trust for registry
 metadata and archive requests, including mirrors and HTTPS redirects.
 Certificate and hostname verification still apply.
 
