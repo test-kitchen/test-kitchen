@@ -131,7 +131,7 @@ module Kitchen
 
       def archive_matches?(entry, path)
         File.file?(path) && !File.symlink?(path) && (!entry["bytes"] || File.size(path) == entry["bytes"]) &&
-          File.size(path).positive? && Digest::SHA256.file(path).hexdigest == entry.fetch("sha256")
+          File.size(path) > 0 && Digest::SHA256.file(path).hexdigest == entry.fetch("sha256")
       end
 
       def stage_verified_archive(entry, destination, mismatch:)
@@ -191,7 +191,7 @@ module Kitchen
 
       def valid_size?(record)
         bytes = record["bytes"]
-        (@remote && bytes.nil?) || (bytes.is_a?(Integer) && bytes.positive?)
+        (@remote && bytes.nil?) || (bytes.is_a?(Integer) && bytes > 0)
       end
 
       def valid_archive?(record)
