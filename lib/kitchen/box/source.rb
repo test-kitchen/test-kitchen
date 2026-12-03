@@ -118,7 +118,7 @@ module Kitchen
         manifest = config[:box_manifest] || ENV[Catalog::ENV_KEY]
         manifest = File.expand_path(manifest, config[:kitchen_root]) unless manifest.to_s.empty?
         source = if box.key?(:metadata_url) || config[:box_registry]
-                   Registry.new(config[:box_registry], metadata_url: box[:metadata_url]).catalog(box[:name], provider)
+                   Registry.new(config[:box_registry], metadata_url: box[:metadata_url]).catalog(box[:name])
                  else
                    Catalog.new(manifest)
                  end

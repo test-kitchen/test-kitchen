@@ -431,10 +431,11 @@ describe "remote box archives" do
       architecture = Kitchen::Box::Catalog.host_architecture
       provider = { name: "utm", architecture: architecture, checksum_type: "sha256", checksum: @digest }
       versions = [
-        { version: "1.0", providers: [provider.merge(url: "http://127.0.0.1:#{port}/old.box")] },
+        { version: "1.0", providers: [provider.merge(checksum_type: "md5", url: "http://127.0.0.1:#{port}/old.box")] },
         { version: "1.1", providers: [provider.merge(url: "http://127.0.0.1:#{port}/new.box")] },
         { version: "1.2", status: "revoked", providers: [provider] },
         { version: "1.3", providers: [provider.merge(name: "parallels")] },
+        { version: "1.4", providers: [provider.merge(architecture: "i386")] },
       ]
       body = JSON.generate(name: "fixture/ubuntu", versions: versions)
       "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
@@ -457,12 +458,29 @@ describe "remote box archives" do
     _(requests).must_equal ["/api/v1/box/fixture/ubuntu", "/new.box"]
   end
 
+  it "verifies an explicit metadata URL and rejects mismatched bytes before publishing" do
+    metadata = lambda do |port|
+      provider = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
+        checksum: @digest, url: "http://127.0.0.1:#{port}/payload.box" }
+      body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1", providers: [provider] }])
+      "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+    end
+    requests = serve(metadata, "200 OK\r\nContent-Length: 3\r\n\r\nbad", "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      source = Kitchen::Box::Registry.new(nil, metadata_url: url).catalog("fixture/ubuntu")
+      entry = source.find(name: "fixture/ubuntu", version: "1", provider: "utm")
+      _(assert_raises(Kitchen::UserError) { @cache.prefetch(source, entry) }.message).must_include "SHA-256"
+      refute File.exist?(File.join(@cache.root, @digest, "archive.box"))
+      _(File.read(@cache.prefetch(source, entry))).must_equal "box"
+    end
+    _(requests).must_equal ["/archive.box", "/payload.box", "/payload.box"]
+  end
+
   it "fails closed when explicit metadata advertises an unsupported checksum" do
     body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1",
       providers: [{ name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "md5" }] }])
     requests = serve("200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}") do |url|
       source = Kitchen::Box::Registry.new(nil, metadata_url: url)
-      _(assert_raises(Kitchen::UserError) { source.catalog("fixture/ubuntu", "utm") }.message).must_include "SHA-256"
+      _(assert_raises(Kitchen::UserError) { source.catalog("fixture/ubuntu").find(name: "fixture/ubuntu", version: "1", provider: "utm") }.message).must_include "SHA-256"
     end
     _(requests).must_equal ["/archive.box"]
   end
