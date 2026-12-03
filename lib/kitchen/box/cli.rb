@@ -5,6 +5,7 @@ require "thor" unless defined?(Thor)
 require "tmpdir" unless defined?(Dir.mktmpdir)
 require_relative "catalog"
 require_relative "cache"
+require_relative "registry"
 
 module Kitchen
   module Box
@@ -54,6 +55,8 @@ module Kitchen
 
       desc "outdated", "Compare an exact box version with the newest compatible version"
       option :requirement, type: :string, default: ">= 0", desc: "Compatible version range"
+      option :registry, type: :string, desc: "Vagrant-compatible registry origin"
+      option :metadata_url, type: :string, desc: "Explicit Vagrant box metadata URL"
       def outdated
         _, _, result = update_selection
         print_update(result)
@@ -61,6 +64,8 @@ module Kitchen
 
       desc "update", "Cache the newest compatible archive when it is newer than the supplied version"
       option :requirement, type: :string, default: ">= 0", desc: "Compatible version range"
+      option :registry, type: :string, desc: "Vagrant-compatible registry origin"
+      option :metadata_url, type: :string, desc: "Explicit Vagrant box metadata URL"
       option :cache, type: :string, desc: "Cache directory (or KITCHEN_BOX_CACHE)"
       def update
         source, entry, result = update_selection
@@ -142,7 +147,7 @@ module Kitchen
         parsed_current = Catalog.parse_version(current)
         raise UserError, "Specify a comparable current box version with --version" unless parsed_current
 
-        source = catalog
+        source = update_catalog
         architecture = options[:architecture] || Catalog.host_architecture
         entry = source.find_compatible(name: options[:name], provider: options[:provider],
           architecture: architecture, requirement: options[:requirement])
@@ -150,6 +155,20 @@ module Kitchen
         result = { name: entry.fetch("name"), provider: entry.fetch("provider"), architecture: architecture,
                    current_version: current, latest_version: newest, outdated: Catalog.parse_version(newest) > parsed_current }
         [source, entry, result]
+      end
+
+      def update_catalog
+        sources = options.values_at(:manifest, :registry, :metadata_url).compact
+        raise UserError, "Choose one of --manifest, --registry or --metadata-url" if sources.size > 1
+
+        return catalog unless options[:registry] || options[:metadata_url]
+
+        name = options[:name]
+        unless name.is_a?(String) && !name.empty? && options[:provider].is_a?(String) && !options[:provider].empty?
+          raise UserError, "Specify --name and --provider for a registry box"
+        end
+
+        Registry.new(options[:registry], metadata_url: options[:metadata_url]).catalog(name)
       end
 
       def print_update(result)
