@@ -17,7 +17,7 @@ module Kitchen
       end
 
       def catalog(name)
-        url = @metadata_url || box_url(name)
+        url = metadata_endpoint(name)
         Dir.mktmpdir("kitchen-box-metadata-") do |stage|
           file = File.join(stage, "metadata.json")
           RemoteArchive.new(url).download(file, max_bytes: MAX_METADATA_BYTES)
@@ -30,7 +30,21 @@ module Kitchen
         raise UserError, "Cannot read box registry metadata (#{e.class})", cause: nil
       end
 
+      def fingerprint(box, provider)
+        Digest::SHA256.hexdigest(JSON.generate([
+          "registry", metadata_endpoint(box.fetch(:name)), box.fetch(:name), box[:version], box[:version_requirement],
+          provider, Catalog.host_architecture,
+        ]))
+      end
+
       private
+
+      def metadata_endpoint(name)
+        url = @metadata_url || box_url(name)
+        raise UserError, "Unsupported registry metadata URL" unless RemoteArchive.valid_url?(url)
+
+        url
+      end
 
       def box_url(name)
         raise UserError, "Registry box names must use namespace/name" unless BOX_NAME.match?(name)

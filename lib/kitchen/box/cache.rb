@@ -70,6 +70,31 @@ module Kitchen
 
       private :store
 
+      def verified_leased_archive(digest, token)
+        validate_root
+        validate_token(token)
+        directory = entry_path(digest)
+        return unless existing_directory?(directory)
+
+        lock = File.join(directory, "lock")
+        leases = File.join(directory, "leases")
+        archive = File.join(directory, "archive.box")
+        return unless regular_file?(lock)
+
+        File.open(lock, "rb") do |file|
+          file.flock(File::LOCK_SH)
+          return unless same_cache_entry?(directory, file, lock) && existing_directory?(leases)
+          return unless regular_file?(File.join(leases, token)) && regular_file?(archive)
+          return unless File.size(archive).positive? && Digest::SHA256.file(archive).hexdigest == digest
+
+          archive
+        end
+      rescue Errno::ENOENT
+        nil
+      rescue SystemCallError, IOError => e
+        raise UserError, "Cannot check cached box lease (#{e.class})"
+      end
+
       def release(digest, token)
         validate_token(token)
         directory = entry_path(digest)
