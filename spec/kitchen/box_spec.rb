@@ -230,7 +230,8 @@ describe "remote box archives" do
               header = client.gets
               break if header.nil? || header == "\r\n"
             end
-            client.write("HTTP/1.1 #{response}")
+            reply = response.respond_to?(:call) ? response.call(server.addr[1]) : response
+            client.write("HTTP/1.1 #{reply}")
             request.split[1]
           ensure
             client.close
@@ -423,6 +424,47 @@ describe "remote box archives" do
     [[], primary, ["http://example.invalid/archive.box"], [{ url: primary }]].each do |mirrors|
       assert_raises(Kitchen::UserError) { remote_catalog(primary, mirrors: mirrors) }
     end
+  end
+
+  it "loads a named registry box through the shared source and checks its SHA-256" do
+    protocol = lambda do |port|
+      architecture = Kitchen::Box::Catalog.host_architecture
+      provider = { name: "utm", architecture: architecture, checksum_type: "sha256", checksum: @digest }
+      versions = [
+        { version: "1.0", providers: [provider.merge(url: "http://127.0.0.1:#{port}/old.box")] },
+        { version: "1.1", providers: [provider.merge(url: "http://127.0.0.1:#{port}/new.box")] },
+        { version: "1.2", status: "revoked", providers: [provider] },
+        { version: "1.3", providers: [provider.merge(name: "parallels")] },
+      ]
+      body = JSON.generate(name: "fixture/ubuntu", versions: versions)
+      "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+    end
+    requests = serve(protocol, "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      driver_class = Struct.new(:config) do
+        include Kitchen::Box::Source
+        public :box_source, :release_box_source
+      end
+      driver = driver_class.new({ box: { name: "fixture/ubuntu", version_requirement: ">= 1, < 2" },
+        box_registry: url.delete_suffix("/archive.box"), box_cache: @cache.root })
+      state = {}
+      path = driver.box_source("utm", state) {}
+      _(File.read(path)).must_equal "box"
+      _(state.fetch(:box_cache_lease).fetch(:digest)).must_equal @digest
+      _(JSON.generate(state)).wont_include "/new.box"
+      driver.release_box_source(state)
+      _(state).must_be_empty
+    end
+    _(requests).must_equal ["/api/v1/box/fixture/ubuntu", "/new.box"]
+  end
+
+  it "fails closed when explicit metadata advertises an unsupported checksum" do
+    body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1",
+      providers: [{ name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "md5" }] }])
+    requests = serve("200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}") do |url|
+      source = Kitchen::Box::Registry.new(nil, metadata_url: url)
+      _(assert_raises(Kitchen::UserError) { source.catalog("fixture/ubuntu", "utm") }.message).must_include "SHA-256"
+    end
+    _(requests).must_equal ["/archive.box"]
   end
 
   it "reports rejected HTTPS proxy connections as JSON download failures" do

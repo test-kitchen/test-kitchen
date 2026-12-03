@@ -144,3 +144,25 @@ and retains that archive for retries of the same instance. A new instance can
 download the URL again. Set a checksum to allow cache reuse across instances
 without downloading first. URL templates do not change how Vagrant resolves
 named boxes.
+
+
+## Select a box from a Vagrant-compatible registry
+
+Use `driver.box_registry` for a registry origin that serves Vagrant metadata
+at `/api/v1/box/NAMESPACE/NAME`. Use a box map to select an exact version or
+a compatible range:
+
+```yaml
+driver:
+  name: utm
+  box_registry: https://boxes.example.com
+  box:
+    name: bento/ubuntu-24.04
+    version_requirement: ">= 202510.26, < 202600"
+```
+
+For a standalone Vagrant metadata document, set `box.metadata_url` instead
+of the registry origin. The document must name the requested box and identify
+the archive's provider, architecture and SHA-256. Kitchen selects the native
+architecture, ignores withdrawn versions, and verifies the archive before
+import. The byte count is checked when metadata supplies it.
