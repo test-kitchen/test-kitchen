@@ -1,0 +1,19 @@
+#compdef kitchen
+
+_kitchen() {
+    local context candidate
+    local -a preceding candidates
+    preceding=("${(@Q)words[3,CURRENT-1]}")
+    {
+        if ! IFS= read -r -d '' context || [[ $context != instances ]]; then
+            _default
+            return
+        fi
+        while IFS= read -r -d '' candidate; do
+            candidates+=("$candidate")
+        done
+    } < <(command "$words[1]" __complete zsh "${(Q)words[2]}" "${(Q)PREFIX}" "${preceding[@]}" 2>/dev/null)
+    compadd -a candidates
+}
+
+_kitchen "$@"
