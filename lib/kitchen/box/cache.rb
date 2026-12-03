@@ -79,13 +79,14 @@ module Kitchen
         raise UserError, "Cannot release cached box in #{root}: #{e.message}"
       end
 
-      def prune_plan(**filters)
+      def prune_plan(sha256: nil, **filters)
+        entry_path(sha256) if sha256
         return { removable: [], protected: [], reclaimable_bytes: 0 } unless File.directory?(root) && !File.symlink?(root)
 
         removable = []
         protected = []
         Dir.children(root).sort.each do |digest|
-          next unless DIGEST.match?(digest)
+          next unless DIGEST.match?(digest) && (!sha256 || digest == sha256)
 
           candidate, reason = inspect_entry(digest, filters)
           next unless candidate
@@ -99,6 +100,25 @@ module Kitchen
         { removable: removable, protected: protected, reclaimable_bytes: removable.sum { |row| row.fetch(:bytes) } }
       rescue SystemCallError, IOError => e
         raise UserError, "Cannot inspect box cache #{root}: #{e.message}"
+      end
+
+      def prune(sha256: nil, **filters)
+        plan = prune_plan(sha256: sha256, **filters)
+        removed = []
+        protected = plan.fetch(:protected)
+        plan.fetch(:removable).each do |candidate|
+          row, reason = inspect_entry(candidate.fetch(:sha256), filters, remove: true)
+          next unless row
+
+          if reason
+            protected << row.merge(reason: reason)
+          else
+            removed << row
+          end
+        end
+        { removed: removed, protected: protected, reclaimed_bytes: removed.sum { |row| row.fetch(:bytes) } }
+      rescue SystemCallError, IOError => e
+        raise UserError, "Cannot prune box cache #{root}: #{e.message}"
       end
 
       private
@@ -221,7 +241,7 @@ module Kitchen
         []
       end
 
-      def inspect_entry(digest, filters)
+      def inspect_entry(digest, filters, remove: false)
         directory = entry_path(digest)
         archive = File.join(directory, "archive.box")
         metadata = File.join(directory, "metadata.json")
@@ -230,8 +250,11 @@ module Kitchen
           [archive, metadata, lock].all? { |path| regular_file?(path) }
 
         File.open(lock, "rb") do |file|
-          locked = file.flock(File::LOCK_SH | File::LOCK_NB)
-          entry = cached_identities(metadata, digest).find { |identity| filters.all? { |key, value| identity[key.to_s] == value } }
+          lock_mode = remove ? File::LOCK_EX : File::LOCK_SH
+          locked = file.flock(lock_mode | File::LOCK_NB)
+          identities = cached_identities(metadata, digest)
+          matching = identities.select { |identity| filters.all? { |key, value| identity[key.to_s] == value } }
+          entry = matching.first
           next unless entry
 
           stat = File.stat(archive)
@@ -246,7 +269,15 @@ module Kitchen
                      "in use by a Kitchen instance"
                    elsif stat.nlink > 1
                      "archive has another hard link"
+                   elsif matching.size != identities.size
+                     "archive has another identity outside the filters"
                    end
+          if remove && !reason
+            next if File.symlink?(root) || File.symlink?(directory) || !File.identical?(file, lock)
+
+            # Keep the entry directory and lock inode for concurrent cache writers.
+            File.unlink(archive)
+          end
           [row, reason]
         end
       rescue Errno::ENOENT

@@ -503,8 +503,48 @@ describe Kitchen::Box::Cache do
     _(@cache.prune_plan(name: other.fetch("name"), provider: "virtualbox").fetch(:protected)).must_be_empty
     @cache.release(@entry.fetch("sha256"), token)
     _(@cache.prune_plan.fetch(:reclaimable_bytes)).must_equal 3
-    _(@cache.prune_plan(provider: "virtualbox").fetch(:reclaimable_bytes)).must_equal 3
-    _(@cache.prune_plan(provider: "parallels").fetch(:reclaimable_bytes)).must_equal 3
+    _(@cache.prune_plan(provider: "virtualbox").fetch(:reclaimable_bytes)).must_equal 0
+    _(@cache.prune_plan(provider: "parallels").fetch(:reclaimable_bytes)).must_equal 0
+    _(@cache.prune(provider: "parallels").fetch(:removed)).must_be_empty
+    assert File.file?(path)
+  end
+
+  it "removes only the requested unleased archive and preserves the lock for reuse" do
+    token = SecureRandom.uuid
+    path = @cache.fetch(@catalog, @entry, token)
+    digest = @entry.fetch("sha256")
+    other_file = File.join(@catalog.directory, "other.box")
+    File.write(other_file, "alt")
+    other = @entry.merge("file" => "other.box", "sha256" => Digest::SHA256.hexdigest("alt"))
+    untouched = @cache.prefetch(@catalog, other)
+    lock = File.join(File.dirname(path), "lock")
+    inode = File.stat(lock).ino
+
+    _(@cache.prune(sha256: digest).fetch(:removed)).must_be_empty
+    @cache.release(digest, token)
+
+    kitchen = File.expand_path("../../bin/kitchen", __dir__)
+    output, error, status = Open3.capture3(RbConfig.ruby, kitchen, "box", "remove", digest,
+      "--cache", @cache.root, "--json", chdir: @directory)
+    assert status.success?, error
+    _(JSON.parse(output).fetch("reclaimed_bytes")).must_equal 3
+    refute File.exist?(path)
+    assert File.file?(untouched)
+    _(File.stat(lock).ino).must_equal inode
+    _(File.read(@cache.fetch(@catalog, @entry, token))).must_equal "box"
+  end
+
+  it "rechecks a lease acquired after the prune preview under the entry lock" do
+    path = @cache.prefetch(@catalog, @entry)
+    catalog, entry, token = @catalog, @entry, SecureRandom.uuid
+    @cache.define_singleton_method(:prune_plan) do |**filters|
+      super(**filters).tap { fetch(catalog, entry, token) }
+    end
+
+    result = @cache.prune
+    _(result.fetch(:removed)).must_be_empty
+    _(result.fetch(:protected).first.fetch(:reason)).must_equal "in use by a Kitchen instance"
+    assert File.file?(path)
   end
 
   it "rejects a cache destination containing the source manifest directory" do
