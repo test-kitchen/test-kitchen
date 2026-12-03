@@ -81,14 +81,14 @@ module Kitchen
 
     # Sets the logging method_options
     # @api private
-    def self.log_options
-      method_option :log_level,
+    def self.log_options(command = self)
+      command.method_option :log_level,
         aliases: "-l",
         desc: "Set the log level (debug, info, warn, error, fatal)"
-      method_option :log_overwrite,
+      command.method_option :log_overwrite,
         desc: "Set to false to prevent log overwriting each time Test Kitchen runs",
         type: :boolean
-      method_option :color,
+      command.method_option :color,
         type: :boolean,
         lazy_default: $stdout.tty?,
         desc: "Toggle color output for STDOUT logger"
@@ -315,17 +315,26 @@ module Kitchen
       perform("logs", "logs", args)
     end
 
-    desc "package INSTANCE|REGEXP", "package an instance"
-    log_options
-    # Packages a single instance into a distributable artifact, as
-    # implemented by the instance's driver.
-    #
-    # @param args [Array<String>] an instance name or regexp matching exactly
-    #   one instance
-    # @return [void]
-    def package(*args)
-      update_config!
-      perform("package", "package", args)
+    class SnapshotCLI < Thor
+      def self.exit_on_failure?
+        true
+      end
+
+      desc "export INSTANCE|REGEXP", "Export an existing instance as it is"
+      CLI.log_options(self)
+      def export(target)
+        CLI.new([], options, shell:).export_snapshot(target)
+      end
+    end
+
+    desc "snapshot SUBCOMMAND", "Capture existing instance state"
+    subcommand "snapshot", SnapshotCLI
+
+    no_commands do
+      def export_snapshot(target)
+        update_config!
+        perform("snapshot", "package", [target])
+      end
     end
 
     desc "doctor INSTANCE|REGEXP", "Check for common system problems"
