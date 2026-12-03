@@ -34,11 +34,11 @@ module Kitchen
 
       def box_url(name)
         raise UserError, "Registry box names must use namespace/name" unless BOX_NAME.match?(name)
-        raise UserError, "Set driver.box_registry to an HTTP(S) origin" unless RemoteArchive.valid_url?(@origin)
+        raise UserError, "Box registry must be an HTTP(S) origin" unless RemoteArchive.valid_url?(@origin)
 
         origin = URI.parse(@origin)
         unless ["", "/"].include?(origin.path) && !origin.query
-          raise UserError, "Set driver.box_registry to an HTTP(S) origin"
+          raise UserError, "Box registry must be an HTTP(S) origin"
         end
 
         origin.path = "/api/v1/box/#{name}"
