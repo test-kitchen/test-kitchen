@@ -79,10 +79,16 @@ archiving and before the archive becomes visible.
 ```sh
 kitchen box prune --dry-run
 kitchen box prune --dry-run --cache /path/to/local/cache --json
+kitchen box prune --apply --provider utm
+kitchen box remove SHA256
 ```
 
-Prune requires `--dry-run`. The preview reports unused archives and their
-total archive size. It leaves the cache and source archives untouched.
+Prune requires exactly one of `--dry-run` or `--apply`. The preview reports
+unused archives and their total size. Applying deletes matching cached
+archives and preserves source archives. Use `box remove SHA256` for one exact
+cached digest. Both operations keep archives with active leases, including
+leases acquired after the scan. A filtered prune also keeps any archive whose
+digest belongs to a catalogue identity outside the filters.
 Drivers hold a cache lease from
 before import until successful destroy, so the report excludes active
 instances and failed creates that still need cleanup. Run `kitchen destroy`
