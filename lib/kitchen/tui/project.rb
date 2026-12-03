@@ -23,6 +23,7 @@ module Kitchen
       end
 
       def refresh
+        close
         @error = nil
         @paths = @loader.configuration_paths
         @histories ||= {}
@@ -33,6 +34,14 @@ module Kitchen
         @instances = config.instances.to_a.sort_by(&:name)
       rescue Kitchen::UserError, Kitchen::ClientError => e
         @error = e.message
+      end
+
+      def close
+        Array(@instances).each do |instance|
+          instance.logger.logdev&.close
+          instance.logger.structured_logdev&.close
+        end
+        @instances = []
       end
 
       def configured?

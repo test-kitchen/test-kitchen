@@ -16,6 +16,7 @@ describe Kitchen::TUI do
   end
 
   after do
+    @project.close
     FileUtils.remove_entry(@root)
   end
 
@@ -283,6 +284,16 @@ describe Kitchen::TUI do
     @project.expects(:login).with(instance).returns(true)
     @app.call
     assert_equal "Login ended", @app.notice
+  end
+
+  it "closes both reader-side log handles before discarding the instance collection" do
+    instance = complete_setup
+    instance.logger.logdev.close
+    instance.logger.structured_logdev.close
+    instance.logger.logdev.expects(:close)
+    instance.logger.structured_logdev.expects(:close)
+    @project.close
+    assert_empty @project.instances
   end
 
 end
