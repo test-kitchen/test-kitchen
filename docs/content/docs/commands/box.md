@@ -203,3 +203,14 @@ instance before changing its registry or version selector.
 
 A lease saved before selector fingerprints were added needs one online retry.
 Kitchen records the current selector only if it resolves to the saved digest.
+
+## Trust a CA for box downloads
+
+Set `driver.box_download_ca_file` to a PEM bundle or DER certificate when your
+HTTPS box source uses a private certificate authority. Kitchen resolves relative
+paths from the project root. The file adds to the default CA trust for registry
+metadata and archive requests, including mirrors and HTTPS redirects.
+Certificate and hostname verification still apply.
+
+Use `--ca-file PATH` with `kitchen box doctor --checksum`,
+`kitchen box outdated`, and `kitchen box update` for the same trust setting.

@@ -11,7 +11,7 @@ module Kitchen
     class UrlSource
       attr_reader :fingerprint
 
-      def initialize(config, platform, provider)
+      def initialize(config, platform, provider, ca_file: nil)
         architecture = Catalog.host_architecture
         version = config[:box_version]
         @url = config[:box_url]
@@ -29,6 +29,7 @@ module Kitchen
         end
 
         @checksum = checksum&.downcase
+        @ca_file = ca_file
         @identity = { "name" => platform, "version" => version.to_s, "provider" => provider,
                       "architecture" => architecture, "bytes" => @bytes }
         @fingerprint = Digest::SHA256.hexdigest(JSON.generate([@url, @checksum, @bytes]))
@@ -67,7 +68,7 @@ module Kitchen
       private
 
       def download(path)
-        RemoteArchive.new(@url).download(path, bytes: @bytes)
+        RemoteArchive.new(@url, ca_file: @ca_file).download(path, bytes: @bytes)
         raise UserError, "Remote box archive is empty" if File.empty?(path)
       end
 

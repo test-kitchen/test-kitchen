@@ -36,6 +36,7 @@ module Kitchen
 
       desc "doctor", "Check local archives and optionally verify remote archives"
       option :checksum, type: :boolean, desc: "Verify SHA-256, downloading selected remote archives"
+      option :ca_file, type: :string, desc: "Additional CA certificates for HTTPS downloads (PEM or DER)"
       def doctor
         source = catalog
         entries = selected_entries(source)
@@ -57,6 +58,7 @@ module Kitchen
       option :requirement, type: :string, default: ">= 0", desc: "Compatible version range"
       option :registry, type: :string, desc: "Vagrant-compatible registry origin"
       option :metadata_url, type: :string, desc: "Explicit Vagrant box metadata URL"
+      option :ca_file, type: :string, desc: "Additional CA certificates for HTTPS downloads (PEM or DER)"
       def outdated
         _, _, result = update_selection
         print_update(result)
@@ -67,6 +69,7 @@ module Kitchen
       option :registry, type: :string, desc: "Vagrant-compatible registry origin"
       option :metadata_url, type: :string, desc: "Explicit Vagrant box metadata URL"
       option :archive_mirrors, type: :array, desc: "Ordered fallback archive URLs for a registry selection"
+      option :ca_file, type: :string, desc: "Additional CA certificates for HTTPS downloads (PEM or DER)"
       option :cache, type: :string, desc: "Cache directory (or KITCHEN_BOX_CACHE)"
       def update
         source, entry, result = update_selection
@@ -173,7 +176,8 @@ module Kitchen
           raise UserError, "Specify --name and --provider for a registry box"
         end
 
-        Registry.new(options[:registry], metadata_url: options[:metadata_url], mirrors: options[:archive_mirrors]).catalog(name)
+        Registry.new(options[:registry], metadata_url: options[:metadata_url], mirrors: options[:archive_mirrors],
+          ca_file: options[:ca_file]).catalog(name)
       end
 
       def print_update(result)
@@ -189,7 +193,7 @@ module Kitchen
       end
 
       def catalog
-        Catalog.new(manifest_path)
+        Catalog.new(manifest_path, ca_file: options[:ca_file])
       end
 
       def manifest_path
