@@ -48,6 +48,7 @@ describe "Kitchen shell completion" do
     selector_commands = Kitchen::CLI.tasks.values.select { |command| command.usage.include?("INSTANCE|REGEXP") }
     assert_equal selector_commands.map(&:name).sort, Kitchen::Completion::INSTANCE_COMMANDS.sort
     assert_equal :list, Kitchen::CLI.map[:status]
+    assert_empty Kitchen::CLI.class_options
   end
 
   it "matches the list command's files, precedence, filters, and name normalisation" do
@@ -122,12 +123,33 @@ describe "Kitchen shell completion" do
 
     assert_equal %w{default-ubuntu}, candidates("test", "def", "--destroy=never", "previous")
     assert_equal %w{default-ubuntu}, candidates("verify", "def", "-t", "a path")
+    assert_equal %w{default-ubuntu}, candidates("verify", "def", "-c2", "-pf")
+    assert_equal %w{default-ubuntu}, candidates("verify", "def", "--run-id-file=run.json")
+    assert_equal %w{default-ubuntu}, candidates("logs", "def", "--run-id", "run-123")
+    assert_equal %w{default-ubuntu}, candidates("exec", "def", "-c", "echo hi")
     assert_equal %w{default-ubuntu}, candidates("status", "def")
+    assert_equal %w{default-ubuntu}, candidates("snapshot", "def", "export", "-l", "info")
     assert_empty kitchen("__complete", "zsh", "verify", "def", "-t")
+    assert_empty kitchen("__complete", "zsh", "verify", "def", "--unknown")
     assert_empty kitchen("__complete", "zsh", "verify", "def", "previous")
+    assert_empty kitchen("__complete", "zsh", "snapshot", "def", "export", "previous")
     assert_empty kitchen("__complete", "zsh", "box", "def")
     assert_equal ["instances", "default-ubuntu"],
       kitchen("__complete", "bash", "kitchen verify --test-base-path='a path' \"def", "\"def").split("\0")
+  end
+
+  it "parses options without loading the full CLI at completion time" do
+    write_config "platforms: [{name: ubuntu}]\nsuites: [{name: default}]"
+    lib = File.expand_path("../../lib", __dir__)
+    code = <<~RUBY
+      require "kitchen/completion"
+      Kitchen::Completion.query(ARGV, $stdout)
+      abort "Completion loaded the full CLI" if defined?(Kitchen::CLI) || defined?(Kitchen::Instance)
+    RUBY
+    stdout, stderr, status = Open3.capture3(env, Gem.ruby, "-I", lib, "-e", code, "fish", "verify", "def",
+      "--test-base-path=path", chdir: @project)
+    assert status.success?, stderr
+    assert_equal "instances\0default-ubuntu\0", stdout
   end
 
   it "prints installable shell definitions without loading project configuration" do
