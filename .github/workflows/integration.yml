@@ -25,7 +25,7 @@ jobs:
       fail-fast: false
       matrix:
         ruby:
-          - 3.4
+          - "4.0"
         os:
           - almalinux-9
           - ubuntu-2404
@@ -50,7 +50,7 @@ jobs:
   #     fail-fast: false
   #     matrix:
   #       ruby:
-  #         - 3.4
+  #         - "4.0"
   #       os:
   #         - almalinux-9
   #   steps:
@@ -105,7 +105,7 @@ jobs:
       fail-fast: false
       matrix:
         ruby:
-          - 3.4
+          - "4.0"
         kitchen_yaml:
           - dummy
           - exec
@@ -148,7 +148,7 @@ jobs:
       fail-fast: false
       matrix:
         ruby:
-          - 3.4
+          - "4.0"
         kitchen_yaml:
           - dummy
           - exec
@@ -191,7 +191,7 @@ jobs:
       fail-fast: false
       matrix:
         ruby:
-          - 3.4
+          - "4.0"
         kitchen_yaml:
           - dummy
           - exec
@@ -229,7 +229,7 @@ jobs:
       fail-fast: false
       matrix:
         ruby:
-          - 3.4
+          - "4.0"
         kitchen_yaml:
           - dummy
           - exec
