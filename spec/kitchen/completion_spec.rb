@@ -28,7 +28,7 @@ describe "Kitchen shell completion" do
   end
 
   def kitchen(*args)
-    stdout, stderr, status = Open3.capture3(env, Gem.ruby, executable, *args, chdir: @project)
+    stdout, stderr, status = Open3.capture3(env, Gem.ruby, *cli_coverage_arguments, executable, *args, chdir: @project)
     assert status.success?, stderr
     assert_empty stderr
     stdout
@@ -128,6 +128,15 @@ describe "Kitchen shell completion" do
     assert_empty kitchen("__complete", "zsh", "box", "def")
     assert_equal ["instances", "default-ubuntu"],
       kitchen("__complete", "bash", "kitchen verify --test-base-path='a path' \"def", "\"def").split("\0")
+  end
+
+  it "handles the shell query protocol when input is missing" do
+    write_config "platforms: [{name: ubuntu}]\nsuites: [{name: default}]"
+
+    assert_equal ["instances", "default-ubuntu"], kitchen("__complete", "fish", "verify", "def").split("\0")
+    assert_empty kitchen("__complete", "fish", "verify", "--")
+    assert_empty kitchen("__complete", "bash", "kitchen verify")
+    assert_empty kitchen("__complete", "unknown", "verify", "def")
   end
 
   it "prints installable shell definitions without loading project configuration" do

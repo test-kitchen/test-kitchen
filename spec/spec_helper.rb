@@ -35,6 +35,23 @@ if ENV["COVERAGE"]
   end
 end
 
+# Include CLI subprocesses in the coverage report without changing their output.
+def cli_coverage_arguments
+  return [] unless defined?(SimpleCov) && SimpleCov.coverage_running?
+
+  ["-rsimplecov", "-e", <<~RUBY]
+    executable = ARGV.shift
+    SimpleCov.external_at_exit = true
+    SimpleCov.start do
+      root File.dirname(executable, 2)
+      command_name "Kitchen CLI child \#{Process.pid}"
+      enable_coverage :branch
+    end
+    at_exit { SimpleCov.result }
+    load executable
+  RUBY
+end
+
 gem "minitest"
 
 require "fakefs/safe"
