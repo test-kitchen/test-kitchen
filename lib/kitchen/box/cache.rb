@@ -136,8 +136,8 @@ module Kitchen
       def validate_cleanup_location(manifest)
         source = begin
           File.dirname(File.realpath(manifest))
-        rescue Errno::ENOENT
-          physical_path(File.dirname(manifest))
+                 rescue Errno::ENOENT
+                   physical_path(File.dirname(manifest))
         end
         validate_location(root, source)
       end
