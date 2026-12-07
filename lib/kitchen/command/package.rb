@@ -22,10 +22,13 @@ module Kitchen
       # Invoke the command.
       def call
         results = parse_subcommand(args.first)
-        results.each do |instance|
-          banner "Package on #{instance.name}."
-          instance.package_action
+        if results.size != 1
+          die "Snapshot export requires exactly one instance. Run `kitchen list` to find its name."
         end
+
+        instance = results.first
+        banner "Snapshot export on #{instance.name}."
+        instance.package_action
       end
     end
   end
