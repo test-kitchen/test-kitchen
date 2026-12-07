@@ -7,17 +7,20 @@ menu:
     weight: 40
 ---
 
-Let's take a closer look at the `kitchen.yml` file. Although `kitchen init` generates an initial version for you, it's important to review and customize this file to suit your testing needs.
-
-Suppose you want to test your Chef or Cinc cookbook exclusively on Ubuntu 24.04 using the latest compatible client from your selected Workstation or system Ruby environment. In this scenario, you can update the `kitchen.yml` file to specify the desired provisioner and limit the `platforms` section to just one entry, as shown below:
+Cinc Workstation generated `kitchen.yml` when you created the cookbook.
+Replace its contents with the configuration below to run a single suite on
+Ubuntu 24.04. The `cinc_infra` provisioner installs Cinc Client 19 in the
+guest and applies the run list in `Policyfile.rb`.
 
 ```yaml
 ---
 driver:
   name: vagrant
+  provider: virtualbox
 
 provisioner:
-  name: chef_infra
+  name: cinc_infra
+  product_version: "19"
 
 verifier:
   name: inspec
@@ -30,18 +33,10 @@ suites:
     verifier:
       inspec_tests:
         - test/integration/default
-    attributes:
 ```
 
-To see the results of our work, let's run the `kitchen list` subcommand:
-
-```ruby
-$ kitchen list
-Instance             Driver   Provisioner  Verifier  Transport  Last Action    Last Error
-default-ubuntu-2404  Vagrant  ChefInfra     Inspec    Ssh        <Not Created>  <None>
-```
-
-Let's talk about what an **instance** is and how kitchen interacts with these.
+Run `kitchen list`. It should show one instance named
+`default-ubuntu-2404` with the last action shown as `<Not Created>`.
 
 <div class="sidebar--footer">
 <a class="button primary-cta" href="/docs/getting-started/instances">Next - Instances</a>

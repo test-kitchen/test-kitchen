@@ -7,13 +7,13 @@ menu:
     weight: 60
 ---
 
-Here we go, time to automate our Git installation! Open `recipes/default.rb` in your editor of choice and add the following:
+Open `recipes/default.rb` and add:
 
 ```ruby
 package 'git'
 ```
 
-Hrm. That was a bit too easy. Let's put our code to the test right away!
+This recipe declares that Git should be installed in the guest.
 
 <div class="sidebar--footer">
 <a class="button primary-cta" href="/docs/getting-started/running-converge">Next - Running Kitchen Converge</a>
