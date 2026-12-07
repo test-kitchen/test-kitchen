@@ -11,18 +11,18 @@ platforms:
   - name: localhost
     provisioner:
       install_strategy: skip
-      cinc_omnibus_root: /opt/cinc-workstation
+      cinc_omnibus_root: /opt/cinc
   - name: windows-winrm
     provisioner:
       install_strategy: skip
-      cinc_omnibus_root: 'C:\cinc-project\cinc-workstation'
+      cinc_omnibus_root: 'C:\cinc-project\cinc'
     transport:
       name: winrm
       elevated: true
   - name: windows-fips-ssh
     provisioner:
       install_strategy: skip
-      cinc_omnibus_root: 'C:\cinc-project\cinc-workstation'
+      cinc_omnibus_root: 'C:\cinc-project\cinc'
     transport:
       name: ssh
       username: <%= ENV['machine_user'] %>

@@ -37,8 +37,8 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
-      - name: Install Cinc Workstation
-        run: bash .github/scripts/install-cinc-workstation.sh
+      - name: Install Cinc Policyfile CLI
+        run: bash .github/scripts/install-cinc-cli.sh
       - name: Verify Dokken
         run: bundle exec ruby -I.github/scripts .github/scripts/kitchen_dokken_ci_verify.rb ${{ matrix.os }}
   # Commenting out for now until we can stabilize Vagrant on GH Actions runners
@@ -118,9 +118,11 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
-      - name: Install Cinc Workstation
+      - name: Install Cinc Client and Policyfile CLI
         if: ${{ matrix.kitchen_yaml == 'exec' || matrix.kitchen_yaml == 'proxy' }}
-        run: bash .github/scripts/install-cinc-workstation.sh
+        run: |
+          bash .github/scripts/install-cinc-client.sh
+          bash .github/scripts/install-cinc-cli.sh
       - name: Setup Machine
         run: |
           sudo dscl . -create /Users/${{ env.machine_user }}
@@ -166,9 +168,9 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
-      - name: Install Cinc Workstation
+      - name: Install Cinc Client and Policyfile CLI
         if: ${{ matrix.kitchen_yaml == 'exec' || matrix.kitchen_yaml == 'proxy' }}
-        run: ./.github/scripts/install-cinc-workstation.ps1
+        run: ./.github/scripts/install-cinc-client.ps1
       - name: Setup Machine
         run: |
           winrm.cmd quickconfig -q
@@ -202,9 +204,11 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
-      - name: Install Cinc Workstation
+      - name: Install Cinc Client and Policyfile CLI
         if: ${{ matrix.kitchen_yaml == 'exec' || matrix.kitchen_yaml == 'proxy' }}
-        run: bash .github/scripts/install-cinc-workstation.sh
+        run: |
+          bash .github/scripts/install-cinc-client.sh
+          bash .github/scripts/install-cinc-cli.sh
       - name: Setup Machine
         if: matrix.kitchen_yaml == 'proxy' || matrix.kitchen_yaml == 'shell'
         'shell': bash
@@ -281,8 +285,8 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
-      - name: Install Cinc Workstation
-        run: ./.github/scripts/install-cinc-workstation.ps1
+      - name: Install Cinc Client and Policyfile CLI
+        run: ./.github/scripts/install-cinc-client.ps1
       - name: 'Enable FIPS via windows registry'
         run: |
           $OldErrorActionPreference = $ErrorActionPreference
