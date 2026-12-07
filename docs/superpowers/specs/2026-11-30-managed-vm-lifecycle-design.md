@@ -121,6 +121,47 @@ action results and compatibility.
 | Two commands target the same instance | The second command reads state after the first releases the lock, including after a failed action. |
 | A legacy driver or saved instance has no protocol data | The legacy driver path behaves as before. An adopting driver reads its old state and retains it if the evidence is inconclusive. |
 
+## Follow-up contracts
+
+These requirements extend the lifecycle design. Create and destroy can ship
+before drivers support the optional operations below. Core owns command
+dispatch, project targeting, capability checks, and result presentation.
+Drivers advertise supported operations and translate platform actions and
+observations into results Kitchen can use.
+
+| Gap | Contract and acceptance |
+| --- | --- |
+| VM-01 — Create, live state and destroy | Create a real VM, verify that the backend reports it running, and use its stable ID to address it after a rename. Destroy it and verify that the backend confirms removal. Exercise stale local state separately from the create and destroy run. |
+| VM-02 — Halt, reload and reboot | Core defines halt, guest reboot and reload. Halt stops the existing VM, reboot restarts its guest, and reload restarts the existing VM while applying supported configuration changes. Drivers report what they can change while the VM is stopped and perform the backend actions. Verify that guest disk data survives and supported changes take effect. |
+| VM-03 — Suspend and resume | Core dispatches the same operations across supporting drivers. The backend preserves and resumes guest execution state. Verify that a guest process continues after resume. An unsupported operation produces a clear result before any backend mutation. |
+| VM-04 — Snapshots | Core defines save, list, restore and delete. Drivers return stable snapshot IDs scoped to the owning VM. UTM implements the first slice. Verify listing, restoration of a changed guest, and deletion by ID. Snapshot-backed cloning is a later consumer of the same identity. |
+| VM-05 — Targeting and parallel create | Core owns suite and platform selection and scheduling, and honours `no_parallel_for :create`. Drivers isolate resources by instance. Verify that targeting one instance leaves its siblings alone. For drivers that support parallel create, verify that two selected instances can start concurrently from the same image without sharing mutable VM resources. For drivers that declare serial create, verify that the creates run one at a time. |
+| VM-06 — Project status and provider inventory | Core lists configured project instances and distinguishes saved lifecycle state from live backend evidence. Unknown or unavailable remains distinct from confirmed absence. Optional host inventory is read-only and delegates to an explicitly selected provider. Verify that an inventory request calls only that provider and that its records never become project instances or teardown targets. |
+
+The existing `kitchen list --live` path is the starting point for project
+status. Command names and flags for the new operations and cross-provider
+inventory aggregation remain open. Mutating operations on the same
+instance use the lifecycle transition boundary.
+
+Before reload, snapshot restore, or another operation that can invalidate
+guest connection details, Kitchen saves that the connection is unavailable.
+Kitchen makes it available again only after the driver confirms the guest
+of the managed VM is reachable and supplies current connection details.
+If the operation fails or is interrupted, Kitchen retains the VM identity
+and recovery information and keeps the connection unavailable until the
+guest is confirmed again.
+
+| Case | Expected result |
+| --- | --- |
+| Reload or snapshot restore changes the guest address while preserving the VM ID | Kitchen keeps the VM ID and uses the refreshed details for subsequent `login`, `exec`, remote hooks, and transport probes. |
+| Reload or snapshot restore fails or is interrupted before confirming the guest | Kitchen retains recovery information. Guest operations and probes skip the stale address and report that the connection is unavailable. |
+
+Core resolves a box catalogue entry for the selected driver and host
+architecture, owns version constraints and update reporting, and keeps
+existing instances on their resolved version. Drivers prepare and consume
+the resolved artifact. Acceptance includes deterministic selection and an
+update check that leaves the existing selection intact.
+
 ## Release sequencing
 
 4.3.0 is the preferred target. Its open
@@ -135,3 +176,5 @@ with the hook and verification in place.
 See [ADR 0007](../../adr/0007-dispatch-instance-lifecycle-through-a-common-driver-protocol.md)
 and [ADR 0008](../../adr/0008-require-driver-evidence-before-retrying-vm-operations.md)
 for the trade-offs.
+[ADR 0009](../../adr/0009-define-shared-vm-capabilities-in-core.md) covers the
+follow-up contracts.

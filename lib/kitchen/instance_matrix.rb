@@ -30,6 +30,10 @@ module Kitchen
       end
     end
 
+    def self.name_for(suite, platform)
+      "#{suite.name}-#{platform.name}".gsub(%r{[_,/]}, "-").delete(".")
+    end
+
     def self.platform_selected?(suite, platform)
       if !suite.includes.empty?
         suite.includes.include?(platform.name)
