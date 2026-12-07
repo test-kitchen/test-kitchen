@@ -7,10 +7,10 @@ menu:
     weight: 70
 ---
 
-Turns a single instance into a redistributable artifact, as implemented by that instance's [driver](/docs/drivers). What the artifact *is* depends entirely on the driver: a Vagrant box, a Docker image, a cloud image.
+Asks each matching instance’s [driver](/docs/drivers) to package it. The driver determines the artifact format and where it is written.
 
 ```bash
-kitchen package INSTANCE|REGEXP
+kitchen package [INSTANCE|REGEXP|all]
 ```
 
 ### Flags
@@ -21,13 +21,13 @@ kitchen package INSTANCE|REGEXP
 | `--log-overwrite` | | Set to `false` to keep old log files. |
 | `--color` | | Toggle color output. |
 
-### One instance at a time
+### Choose the instances
 
-Like [`kitchen login`](/docs/commands/login), `package` operates on exactly one instance. A target matching several instances is an error.
+Test Kitchen 4 attempts to package every matching instance in sequence. With `all` or no selector, it attempts to package every configured instance. Pass an instance name to target a single instance.
 
 ### Driver support
 
-`kitchen package` is optional for drivers. A driver that does not implement it will tell you so rather than producing an artifact.
+Packaging is optional for drivers. A driver can inherit the default hook, which does nothing and can leave `kitchen package` with a successful exit status and no artifact. In automation, check that the expected artifact was produced.
 
 | Driver | Produces |
 | ---- | ---- |
