@@ -179,6 +179,7 @@ module Kitchen
                 within_directory?(File.realpath(output_directory), physical_path(root))
               raise UserError, "Repackage output directory changed before publication"
             end
+
             File.link(copy, destination)
           end
         end
@@ -206,8 +207,8 @@ module Kitchen
       def validate_cleanup_location(manifest)
         source = begin
           File.dirname(File.realpath(manifest))
-        rescue Errno::ENOENT
-          physical_path(File.dirname(manifest))
+                 rescue Errno::ENOENT
+                   physical_path(File.dirname(manifest))
         end
         validate_location(root, source)
       end

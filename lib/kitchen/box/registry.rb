@@ -8,7 +8,7 @@ module Kitchen
   module Box
     # Adapts Vagrant box metadata to the shared catalogue.
     class Registry
-      BOX_NAME = %r{\A[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\z}.freeze
+      BOX_NAME = %r{\A[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\z}
       MAX_METADATA_BYTES = 4 * 1024 * 1024
 
       def initialize(origin, metadata_url: nil)
