@@ -27,7 +27,7 @@ module Kitchen
         @url = url
       end
 
-      def download(destination, bytes:)
+      def download(destination, bytes: nil)
         url = @url
         6.times do
           raise UserError, "Unsupported remote box URL" unless self.class.valid_url?(url)
@@ -64,15 +64,18 @@ module Kitchen
           end
           raise UserError, "Remote box download returned HTTP #{response.code}" unless response.code == "200"
 
+          remaining = bytes || response.content_length
           File.open(destination, "wb", 0o600) do |archive|
             response.read_body do |chunk|
-              bytes -= chunk.bytesize
-              raise UserError, "Size mismatch while downloading remote box" if bytes < 0
+              if remaining
+                remaining -= chunk.bytesize
+                raise UserError, "Size mismatch while downloading remote box" if remaining < 0
+              end
 
               archive.write(chunk)
             end
           end
-          raise UserError, "Size mismatch while downloading remote box" unless bytes == 0
+          raise UserError, "Size mismatch while downloading remote box" if remaining && remaining != 0
         end
         nil
       end
