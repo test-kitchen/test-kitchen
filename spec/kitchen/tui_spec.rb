@@ -286,6 +286,22 @@ describe Kitchen::TUI do
     assert_equal "Login ended", @app.notice
   end
 
+  it "preserves both logs for every instance when recovery login fails" do
+    config = YAML.safe_load(@project.preview(1))
+    config.fetch("suites") << { "name" => "other" }
+    File.write(@path, YAML.dump(config))
+    @project.refresh
+    instances = @project.instances
+    assert_equal 2, instances.size
+
+    paths = instances.flat_map { |instance| [instance.log_path, instance.structured_log_path] }
+    paths.each { |path| emit(path, "Saved run") }
+
+    _, error = capture_subprocess_io { refute @project.login(instances.first) }
+    assert_includes error, "has not yet been created"
+    paths.each { |path| assert_includes File.read(path), "Saved run", path }
+  end
+
   it "closes both reader-side log handles before discarding the instance collection" do
     instance = complete_setup
     instance.logger.logdev.close

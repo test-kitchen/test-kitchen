@@ -145,7 +145,7 @@ module Kitchen
       end
 
       def login(instance)
-        system(*argv("login", [instance.name], []), chdir: root)
+        system(*argv("login", [instance.name], %w{--no-log-overwrite}), chdir: root)
       end
 
       def self.selector(targets)
