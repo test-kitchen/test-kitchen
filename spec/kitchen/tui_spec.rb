@@ -1,0 +1,315 @@
+# frozen_string_literal: true
+
+require_relative "../spec_helper"
+require "tmpdir"
+require "timeout"
+require "kitchen/tui"
+require "kitchen/cli"
+
+describe Kitchen::TUI do
+  before do
+    @root = Dir.mktmpdir
+    @path = File.join(@root, "kitchen.yml")
+    @loader = Kitchen::Loader::YAML.new(project_config: @path, global_config: File.join(@root, "global.yml"))
+    @project = Kitchen::TUI::Project.new(@loader, root: @root)
+    @app = Kitchen::TUI.new(@loader, project: @project)
+  end
+
+  after do
+    @project.close
+    FileUtils.remove_entry(@root)
+  end
+
+  def complete_setup
+    @app.handle("down")
+    @app.handle("enter")
+    @project.instances.first
+  end
+
+  def emit(path, message, id: "previous", level: "info", phase: "verify", time: "2026-12-03T12:00:00Z", action: "example")
+    event = { kitchen_run_id: id, instance_session_id: "same-vm", timestamp: time,
+              action: phase, action_id: action, level:, message: }
+    File.open(path, "a") { |file| file.puts(JSON.generate(event)) }
+  end
+
+  def capture(width, height)
+    RatatuiRuby.init_test_terminal(width, height, "fullscreen")
+    tui = RatatuiRuby::TUI.new
+    view = Kitchen::TUI::View.new(@app)
+    tui.draw { |frame| view.draw(tui, frame) }
+    RatatuiRuby.get_buffer_content
+  ensure
+    RatatuiRuby.restore_terminal
+  end
+
+  it "previews a core recipe and does not overwrite an existing project" do
+    assert_equal :setup, @app.screen
+    assert_includes capture(100, 35), "YAML preview"
+    assert_equal "default-local", complete_setup.name
+    before = File.read(@path)
+    assert_match(/already exists/, @project.write_config(0))
+    assert_equal before, File.read(@path)
+  end
+
+  it "pins the failed invocation when the same VM produces newer output" do
+    instance = complete_setup
+    path = instance.structured_log_path
+    emit(path, "Verify failed on instance <default-local>.", level: "error")
+    emit(path, "✓ first control\n× second control\n")
+    @project.history(instance).refresh
+    @app.handle("l")
+    assert_equal "previous", @app.run_id
+    assert_equal({ "first control" => "passed", "second control" => "failed" }, @app.run.checks)
+
+    emit(path, "Verifying <default-local>...", id: "latest")
+    @project.history(instance).refresh
+    @app.refresh
+    assert_equal "previous", @app.run_id
+    refute_includes capture(150, 43), "Run history"
+    assert_includes capture(215, 64), "Run history"
+    @app.handle("t")
+    assert_equal "latest", @app.run_id
+    @app.handle("up")
+    emit(path, "More live output", id: "latest")
+    @project.history(instance).refresh
+    assert_equal 1, @app.pending_events
+  end
+
+  it "offers an exact target and requires confirmation before launching" do
+    instance = complete_setup
+    @app.handle(" ")
+    @app.handle("enter")
+    assert_equal [instance.name], @app.plan[:targets]
+    assert_nil @project.job
+    @app.handle("d")
+    assert_includes @app.plan_options, "never"
+    @app.handle("esc")
+    assert_nil @project.job
+    exact = Regexp.new(Kitchen::TUI::Project.selector(["a.*", "target"]))
+    assert exact.match?("a.*")
+    assert exact.match?("target")
+    refute exact.match?("a different host")
+    refute exact.match?("other-target")
+  end
+
+  it "reloads a replaced log and waits for an incomplete record to finish" do
+    instance = complete_setup
+    path = instance.structured_log_path
+    emit(path, "old")
+    history = @project.history(instance)
+    history.refresh
+    assert_equal ["previous"], history.runs.keys
+    File.write(path, '{"kitchen_run_id":"fresh","message":"new"}')
+    history.refresh
+    assert_empty history.runs
+    File.open(path, "a") { |file| file.write("\n") }
+    history.refresh
+    assert_equal ["fresh"], history.runs.keys
+  end
+  def type(text)
+    text.each_char { |key| @app.handle(key) }
+    @app.handle("enter")
+  end
+
+  def tick
+    @app.instance_variable_set(:@next_refresh, nil)
+    @app.refresh
+  end
+
+  def failed_history
+    instance = complete_setup
+    path = instance.structured_log_path
+    emit(path, "Preparing old", phase: "converge", action: "first")
+    emit(path, "Chef Infra Client finished, 2/10 resources updated", phase: "converge", action: "first")
+    emit(path, "Chef Infra Client finished, 0/10 resources updated", phase: "converge", action: "second")
+    emit(path, "Finished converging <default-local> (1s).", phase: "converge", time: "2026-12-03T12:00:02Z")
+    emit(path, "FAIL check TLS\nPASS check http\n", level: "warn")
+    emit(path, "Verify failed on instance <default-local>.", level: "error")
+    emit(path, "Preparing next", id: "new", phase: "converge")
+    emit(path, "Finished converging <default-local> (2s).", id: "new", phase: "converge", time: "2026-12-03T12:00:04Z")
+    emit(path, "PASS check TLS\nFAIL check http\n", id: "new", level: "warn")
+    emit(path, "This is a long line: #{"世界 " * 250} needles", id: "new", level: "error")
+    emit(path, "Verify failed on instance <default-local>.", id: "new", level: "error")
+    @project.history(instance).refresh
+    instance
+  end
+
+  it "filters by status, suite, platform, and plain text and shows effective plugin configuration" do
+    complete_setup
+    assert_includes capture(75, 24), "Ready"
+    @app.handle("/")
+    type("suite:default platform:local status:Ready local")
+    assert_equal ["default-local"], @app.visible_instances.map(&:name)
+    @app.handle("i")
+    text = capture(100, 35)
+    assert_includes text, "Driver: Dummy"
+    assert_includes text, "Configuration sources"
+    @app.handle("down")
+    @app.handle("page_down")
+    @app.handle("page_up")
+    @app.handle("up")
+    @app.handle("esc")
+    @app.handle("/")
+    @app.filter.size.times { @app.handle("backspace") }
+    type("suite:other")
+    assert_empty @app.visible_instances
+    assert_includes capture(100, 30), "No matching instances"
+    @app.handle("/")
+    @app.handle("ctrl+c")
+    assert_nil @app.prompt
+    @app.handle("g")
+    assert_equal :matrix, @app.screen
+  end
+
+  it "navigates thousands of log rows, compares check changes and preserves the phase failure" do
+    instance = failed_history
+    2_200.times { |i| emit(instance.structured_log_path, "Additional diagnostic #{i}", id: "new") }
+    emit(instance.structured_log_path, "continuation", id: "new")
+    @project.history(instance).refresh
+    @app.handle("l")
+    narrow = capture(95, 42)
+    assert_includes narrow, "Paused"
+    @app.handle("[")
+    assert_equal "previous", @app.run_id
+    @app.handle("[")
+    assert_match(/No earlier/, @app.notice)
+    @app.handle("]")
+    assert_equal "new", @app.run_id
+    @app.handle("]")
+    assert_match(/No newer/, @app.notice)
+    @app.handle("c")
+    assert_includes capture(150, 40), "Run comparison"
+    comparison = @app.compare.join("\n")
+    assert_includes comparison, "check TLS: failed -> passed"
+    assert_includes comparison, "converge: 2.00s -> 4.00s"
+    assert_includes comparison, "repeat converge: no resource changes"
+    @app.handle("esc")
+    @app.handle("w")
+    @app.handle("/")
+    type("needles")
+    assert_equal 3, @app.highlight
+    @app.handle("n")
+    @app.handle("N")
+    @app.handle("e")
+    @app.handle("E")
+    @app.handle("p")
+    @app.handle("P")
+    @app.handle("f")
+    @app.handle("page_down")
+    @app.handle("page_up")
+    @app.handle("end")
+    assert_includes capture(64, 25), "Additional diagnostic 2199"
+    @app.handle("home")
+    @app.handle("w")
+    @app.handle("right")
+    @app.handle("left")
+    @app.handle("tab")
+    @app.handle("back_tab")
+    @app.handle("z")
+    refute_includes capture(215, 65), "Run history"
+    @app.handle("esc")
+    assert_equal :matrix, @app.screen
+  end
+
+  it "runs recovery and diagnostic commands against the current instance and displays their output" do
+    instance = failed_history
+    @app.handle("l")
+    @app.handle("a")
+    assert_includes capture(135, 25), "Reachability unknown"
+    @app.handle("v")
+    assert_includes capture(95, 22), "Action: verify"
+    @project.expects(:start).with("verify", [instance.name], %w{--no-log-overwrite --no-color}).returns(true)
+    @app.handle("y")
+    assert_equal :log, @app.screen
+    @app.handle("a")
+    @app.handle("c")
+    assert_equal "converge", @app.plan[:action]
+    @app.handle("esc")
+    @project.expects(:start).with("list", [instance.name], %w{--probe --json --no-log-overwrite}).returns(true)
+    @app.handle("p")
+    @project.stubs(:job).returns(Struct.new(:action, :targets).new("list", [instance.name]))
+    status = stub(success?: true)
+    @project.expects(:reap).returns(["list", status, '[{"status":{"state":"running","transport_probe":{"state":"reachable"}}}]'])
+    tick
+    assert_includes capture(90, 25), "Transport: reachable"
+    @project.unstub(:job)
+    @app.handle("esc")
+    @app.handle("a")
+    assert_includes capture(125, 25), "Last probe: Driver: running"
+    @app.handle("esc")
+    @app.handle("i")
+    @project.expects(:start).with("doctor", [instance.name], %w{--no-log-overwrite --no-color}).returns(true)
+    @app.handle("d")
+    @project.expects(:reap).returns(["doctor", status, "Doctor result"])
+    tick
+    assert_includes capture(90, 25), "Doctor result"
+  end
+
+  it "uses the Kitchen executable for selected instances and reaps their result" do
+    instance = complete_setup
+    refute @project.start("verify", ["name-that-is-missing"])
+    assert @project.start("verify", [instance.name], %w{--no-log-overwrite --no-color})
+    refute @project.start("verify", [instance.name])
+    assert_equal "Running", @project.status(instance)
+    assert_includes capture(100, 30), "Running verify"
+    @app.handle("q")
+    assert_match(/finish before quitting/, @app.notice)
+    result = nil
+    Timeout.timeout(10) do
+      until (result = @project.reap)
+        sleep 0.02
+      end
+    end
+    assert result[1].success?, result[2]
+    assert_match(/Finished verifying/, result[2])
+    assert_nil @project.job
+  end
+
+  it "keeps the renderer out of non-interactive dispatch and handles a minimal viewport" do
+    Kernel.expects(:require).with("ratatui_ruby").never
+    Kitchen::CLI.expects(:interactive_terminal?).returns(false)
+    assert_raises(Kitchen::UserError) { Kitchen::CLI.start(["tui"]) }
+    assert_includes capture(30, 9), "Enlarge the terminal"
+  end
+
+  it "restores terminal ownership for a login and resumes the viewer afterwards" do
+    instance = failed_history
+    terminal = mock
+    terminal.stubs(:draw)
+    key = RatatuiRuby::Event::Key
+    terminal.expects(:poll_event).times(4).returns(
+      key.new(code: "l"), key.new(code: "a"), key.new(code: "l"), key.new(code: "c", modifiers: ["ctrl"])
+    )
+    RatatuiRuby.expects(:run).twice.yields(terminal)
+    @project.expects(:login).with(instance).returns(true)
+    @app.call
+    assert_equal "Login ended", @app.notice
+  end
+
+  it "preserves both logs for every instance when recovery login fails" do
+    config = YAML.safe_load(@project.preview(1))
+    config.fetch("suites") << { "name" => "other" }
+    File.write(@path, YAML.dump(config))
+    @project.refresh
+    instances = @project.instances
+    assert_equal 2, instances.size
+
+    paths = instances.flat_map { |instance| [instance.log_path, instance.structured_log_path] }
+    paths.each { |path| emit(path, "Saved run") }
+
+    _, error = capture_subprocess_io { refute @project.login(instances.first) }
+    assert_includes error, "has not yet been created"
+    paths.each { |path| assert_includes File.read(path), "Saved run", path }
+  end
+
+  it "closes both reader-side log handles before discarding the instance collection" do
+    instance = complete_setup
+    instance.logger.logdev.close
+    instance.logger.structured_logdev.close
+    instance.logger.logdev.expects(:close)
+    instance.logger.structured_logdev.expects(:close)
+    @project.close
+    assert_empty @project.instances
+  end
+
+end
