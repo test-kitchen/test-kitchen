@@ -216,8 +216,29 @@ jobs:
           TIMEFORMAT='sudoers: %3R s'
           time printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$machine_user" | sudo tee -a /etc/sudoers > /dev/null
       - name: Verify Linux
+        id: verify-linux
         run: |
           bundle exec kitchen verify ${{ matrix.os }}
+      - name: Report localhost SSH authentication diagnostics
+        if: ${{ failure() && steps.verify-linux.outcome == 'failure' && matrix.kitchen_yaml == 'proxy' }}
+        shell: bash
+        run: |
+          sudo passwd -S "$machine_user" | awk 'NR == 1 { print "Account password status: " $2 }' || true
+
+          for address in 127.0.0.1 ::1; do
+            printf 'Effective SSH authentication settings for %s\n' "$address"
+            sudo /usr/sbin/sshd -T -C "user=$machine_user,host=localhost,addr=$address,laddr=$address,lport=$machine_port" |
+              grep -E '^(usepam|passwordauthentication|kbdinteractiveauthentication|pubkeyauthentication|authenticationmethods) ' || true
+          done
+
+          printf 'Recent SSH rejection reasons for the test account\n'
+          sudo journalctl --unit=ssh.service --unit=sshd.service --since='5 minutes ago' --no-pager --output=cat |
+            grep -Fw -- "$machine_user" |
+            grep -Eio -e 'failed (password|keyboard-interactive|publickey)(/pam)?|authentication failure|invalid user' \
+              -e 'account (is )?(locked|expired)|PAM account configuration|maximum authentication attempts exceeded' \
+              -e 'not allowed because (not listed in AllowUsers|listed in DenyUsers)' \
+              -e 'none of user.s groups are listed in AllowGroups|a group is listed in DenyGroups' |
+            sort | uniq -c || true
 
   windows-fips-ssh:
     env:
