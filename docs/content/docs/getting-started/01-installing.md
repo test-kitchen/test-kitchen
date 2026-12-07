@@ -27,7 +27,7 @@ Install Test Kitchen from RubyGems, your system packages, or [Cinc Workstation](
 
 Test Kitchen itself does not bundle Cinc or Chef tooling. When you use a Workstation package, the available drivers, provisioners, verifiers, and commands are the ones bundled by that package. [Chef Workstation](https://www.chef.io/downloads) works the same way — substitute `chef` for `cinc` in the commands below, and `chef_infra` for `cinc_infra` in the examples.
 
-For a RubyGems install, use Ruby 4.0 or later:
+For a RubyGems install, use Ruby 3.4 or later:
 
 ```bash
 $ gem install test-kitchen
