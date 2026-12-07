@@ -179,6 +179,7 @@ module Kitchen
                 within_directory?(File.realpath(output_directory), physical_path(root))
               raise UserError, "Repackage output directory changed before publication"
             end
+
             File.link(copy, destination)
           end
         end
