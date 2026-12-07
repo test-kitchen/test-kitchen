@@ -20,7 +20,7 @@ If you want to get going super fast, then try the Quick Start next...
 
 ## Quick Start
 
-Test Kitchen is a RubyGem and can be installed with:
+Test Kitchen requires Ruby 3.4 or later. Install it with RubyGems:
 
 ```shell
 gem install test-kitchen
