@@ -20,6 +20,7 @@ require "fileutils" unless defined?(FileUtils)
 require "securerandom" unless defined?(SecureRandom)
 require "time" unless defined?(Time.zone_offset)
 
+require_relative "instance_matrix"
 require_relative "logging"
 require_relative "managed_vm_lifecycle"
 
@@ -43,7 +44,7 @@ module Kitchen
       # @param platform [Platform,#name] a Platform
       # @return [String] a normalized, consistent name for an instance
       def name_for(suite, platform)
-        "#{suite.name}-#{platform.name}".gsub(%r{[_,/]}, "-").delete(".")
+        InstanceMatrix.name_for(suite, platform)
       end
     end
 
