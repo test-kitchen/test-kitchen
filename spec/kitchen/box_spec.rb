@@ -556,7 +556,7 @@ describe Kitchen::Box::Cache do
     assert status.success?, error
     _(JSON.parse(output).fetch("path")).must_equal File.realpath(archive)
     _(Digest::SHA256.file(archive).hexdigest).must_equal digest
-    _(File.stat(archive).mode & 0o777).must_equal 0o600
+    _(File.stat(archive).mode & 0o777).must_equal 0o600 unless Gem.win_platform?
     refute File.identical?(archive, path)
     _, error, status = run.call("repackage", digest, archive)
     refute status.success?
