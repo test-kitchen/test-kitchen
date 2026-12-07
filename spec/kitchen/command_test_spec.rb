@@ -17,6 +17,7 @@
 
 require_relative "../spec_helper"
 
+require "kitchen"
 require "kitchen/command/test"
 require "kitchen/collection"
 
