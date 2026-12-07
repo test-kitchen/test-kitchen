@@ -114,7 +114,7 @@ describe "Installed Kitchen shell completion" do
     shell = shell_binary("zsh")
     install("zsh", "_kitchen")
     setup = <<~'ZSH'.strip
-      fpath=($PWD $fpath); autoload -Uz compinit; compinit -D; bindkey -e; __kitchen_show() { printf '\n__KITCHEN_BUFFER__%s__KITCHEN_END__\n' "$BUFFER"; zle redisplay; }; zle -N __kitchen_show; bindkey $'\e[99~' __kitchen_show
+      fpath=($PWD $fpath); autoload -Uz compinit; compinit -i -D; bindkey -e; __kitchen_show() { printf '\n__KITCHEN_BUFFER__%s__KITCHEN_END__\n' "$BUFFER"; zle redisplay; }; zle -N __kitchen_show; bindkey $'\e[99~' __kitchen_show
     ZSH
     assert_interactive_completion(shell, %w{-f -i}, setup)
   end
