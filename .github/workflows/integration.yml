@@ -220,7 +220,7 @@ jobs:
         run: |
           bundle exec kitchen verify ${{ matrix.os }}
       - name: Report localhost SSH authentication diagnostics
-        if: ${{ failure() && steps.verify-linux.outcome == 'failure' && matrix.kitchen_yaml == 'proxy' }}
+        if: ${{ failure() && steps.verify-linux.outcome == 'failure' && (matrix.kitchen_yaml == 'proxy' || matrix.kitchen_yaml == 'shell') }}
         shell: bash
         run: |
           sudo passwd -S "$machine_user" | awk 'NR == 1 { print "Account password status: " $2 }' || true
