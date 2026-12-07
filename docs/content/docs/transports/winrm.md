@@ -52,6 +52,20 @@ Port used for making rdp connections for kitchen login commands. This defaults t
 
 The transport type used by winrm as [explained here](https://learn.microsoft.com/en-us/windows/win32/winrm/authentication-for-remote-connections). This defaults to `negotiate`. `ssl` and `plaintext` are also acceptable values.
 
+### Timeout Settings
+
+#### operation_timeout
+
+The time in seconds the WinRM server may spend handling an individual request
+before returning a response. This defaults to `60` seconds. A remote command can
+run longer than this because the client can poll for further results.
+
+#### receive_timeout
+
+The time in seconds the HTTP client waits for a response. This defaults to
+`70` seconds. If you raise `operation_timeout`, set `receive_timeout` higher
+than it so the HTTP client gives the server time to respond.
+
 ### Retry Settings
 
 #### connection_retries
