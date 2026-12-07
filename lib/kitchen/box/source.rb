@@ -3,31 +3,88 @@
 
 require_relative "catalog"
 require_relative "cache"
+require_relative "url_source"
 
 module Kitchen
   module Box
     module Source
       private
 
-      def box_source(provider, state)
-        box = config[:box]
-        return File.expand_path(box, config[:kitchen_root]) if box.is_a?(String)
+      BOX_SOURCE_CHANGED = "Run kitchen destroy before changing the cached box or cache location for this instance".freeze
+      private_constant :BOX_SOURCE_CHANGED
 
+      def box_configured?
+        !config[:box].nil? || !config[:box_url].nil? || !config[:box_url_template].nil?
+      end
+
+      def validate_remote_box_source(provider)
+        return false unless remote_box_source(provider)
+
+        Cache.new(config[:box_cache]).validate_root
+        true
+      rescue UserError => e
+        raise ActionFailed, e.message
+      end
+
+      def box_source(provider, state, &checkpoint)
+        if (remote = remote_box_source(provider))
+          return remote_box_archive(remote, state, &checkpoint)
+        end
+
+        box = config[:box]
+        if box.is_a?(String)
+          raise ActionFailed, BOX_SOURCE_CHANGED if state.dig(:box_cache_lease, :url_fingerprint)
+
+          return File.expand_path(box, config[:kitchen_root])
+        end
+
+        digest = state.dig(:box_cache_lease, :digest)
+        source, entry, cache = catalog_box(provider, digest: digest)
+        fetch_box(cache, source, entry, state, &checkpoint)
+      rescue UserError => e
+        raise ActionFailed, e.message
+      end
+
+      def remote_box_source(provider)
+        if !config[:box_url].nil? && !config[:box].nil?
+          raise UserError, "Set either driver.box or driver.box_url"
+        end
+        return unless config[:box].nil? && (!config[:box_url].nil? || !config[:box_url_template].nil?)
+
+        UrlSource.new(config, instance.platform.name, provider)
+      end
+
+      def remote_box_archive(source, state, &checkpoint)
+        cache = Cache.new(config[:box_cache])
+        cache.validate_root
         reference = state[:box_cache_lease]
-        source, entry, cache = catalog_box(provider, digest: reference&.fetch(:digest))
-        if reference && (reference[:root] != cache.root || reference[:digest] != entry.fetch("sha256"))
-          raise ActionFailed, "Run kitchen destroy before changing the cached box or cache location for this instance"
+        check_box_lease!(reference, root: cache.root, url_fingerprint: source.fingerprint) if reference
+
+        source.with_entry(reference && reference[:digest]) do |entry|
+          fetch_box(cache, source, entry, state, fingerprint: source.fingerprint, &checkpoint)
+        end
+      end
+
+      def fetch_box(cache, source, entry, state, fingerprint: nil)
+        reference = state[:box_cache_lease]
+        if reference
+          check_box_lease!(reference, root: cache.root, digest: entry.fetch("sha256"), url_fingerprint: fingerprint)
         end
 
         unless reference
           cache.validate_destination(source, entry)
           reference = { root: cache.root, digest: entry.fetch("sha256"), token: SecureRandom.uuid }
+          reference[:url_fingerprint] = fingerprint if fingerprint
           state[:box_cache_lease] = reference
           yield
         end
         cache.fetch(source, entry, reference.fetch(:token))
-      rescue UserError => e
-        raise ActionFailed, e.message
+      end
+
+      def check_box_lease!(reference, **expected)
+        return if expected.all? { |key, value| reference[key] == value }
+
+        raise ActionFailed, BOX_SOURCE_CHANGED
       end
 
       # Driver doctor checks a catalog selection without acquiring a lease or downloading an archive.

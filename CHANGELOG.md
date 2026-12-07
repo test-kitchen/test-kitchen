@@ -1,5 +1,16 @@
 # Test Kitchen Change Log
 
+## [4.3.0](https://github.com/test-kitchen/test-kitchen/compare/v4.2.1...v4.3.0) (2026-12-03)
+
+
+### Features
+
+* add managed VM lifecycle coordination ([#2157](https://github.com/test-kitchen/test-kitchen/issues/2157)) ([cdf7d4b](https://github.com/test-kitchen/test-kitchen/commit/cdf7d4b48d71f8677a493645e11fb74b2144f947))
+* share driver box catalog preflight ([#2159](https://github.com/test-kitchen/test-kitchen/issues/2159)) ([410d556](https://github.com/test-kitchen/test-kitchen/commit/410d55611d1e68b02cafc40d475b7b3b2d755e78))
+* share driver box package publication ([#2160](https://github.com/test-kitchen/test-kitchen/issues/2160)) ([28cadd6](https://github.com/test-kitchen/test-kitchen/commit/28cadd667c638c3d231ea64f68954eee7b486655))
+* support pinned remote archives in box catalogs ([#2152](https://github.com/test-kitchen/test-kitchen/issues/2152)) ([71068e5](https://github.com/test-kitchen/test-kitchen/commit/71068e551a26325550862711c55f2b171a2b9dd7))
+* support platform box URL templates ([#2163](https://github.com/test-kitchen/test-kitchen/issues/2163)) ([7bac138](https://github.com/test-kitchen/test-kitchen/commit/7bac138afeedd29596740e188b1b6de8a4a9a153))
+
 ## [4.2.1](https://github.com/test-kitchen/test-kitchen/compare/v4.2.0...v4.2.1) (2026-11-26)
 
 
