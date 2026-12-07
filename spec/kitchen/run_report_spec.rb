@@ -31,25 +31,6 @@ describe "Kitchen run reports" do
     YAML
   end
 
-  # The process boundary is part of these tests: run IDs, stdout, stderr and
-  # exit status must be observed in a fresh invocation. Record its coverage
-  # without formatting a second report into the captured output.
-  def coverage_arguments
-    return [] unless defined?(SimpleCov) && SimpleCov.coverage_running?
-
-    ["-rsimplecov", "-e", <<~RUBY]
-      executable = ARGV.shift
-      SimpleCov.external_at_exit = true
-      SimpleCov.start do
-        root File.dirname(executable, 2)
-        command_name "run report child \#{Process.pid}"
-        enable_coverage :branch
-      end
-      at_exit { SimpleCov.result }
-      load executable
-    RUBY
-  end
-
   def kitchen(*argv, env: {})
     config_env = {
       "KITCHEN_GLOBAL_YAML" => File.join(@project, "absent-global.yml"),
@@ -57,7 +38,7 @@ describe "Kitchen run reports" do
       "KITCHEN_YAML" => File.join(@project, "kitchen.yml"),
       "KITCHEN_RETAIN_RUNS" => nil,
     }
-    Open3.capture3(config_env.merge(env), RbConfig.ruby, *coverage_arguments, @bin, *argv, chdir: @project)
+    Open3.capture3(config_env.merge(env), RbConfig.ruby, *cli_coverage_arguments, @bin, *argv, chdir: @project)
   end
 
   def capture_run(*argv, action: "test", env: {})
