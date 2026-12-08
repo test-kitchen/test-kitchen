@@ -69,6 +69,25 @@ run through all the instances in serial by running:
 kitchen test
 ```
 
+## Interactive terminal
+
+Run `kitchen` in a terminal to open the instance matrix. You can also run
+`kitchen tui` directly. Tests, scripts and CI can use the usual explicit commands.
+
+- Press **/** to filter by name, suite, platform or status. Mark targets with
+  **Space**, then press **Enter** to preview the phases, concurrency and cleanup.
+- Press **L** for the latest failure’s brief report, then **Enter** for the full
+  log at the failure. Press **B** to reopen the report. Search with **/**, jump between
+  errors with **E**, or jump between phases with **P**. Use **[** and **]** to
+  browse failures, **T** to follow the latest run, or **C** to compare runs.
+  Scrolling pauses follow. **W** wraps long lines and **Z** hides the sidebar.
+- Press **A** for recovery actions or **I** for configuration and diagnostic
+  checks. If there is no project file, the TUI offers a configuration preview.
+
+The viewer reads the structured logs in `.kitchen/logs`. Tests started from
+the TUI append to those logs. Use `--no-log-overwrite` on CLI runs to retain
+their history too.
+
 ## Usage
 
 There is help included with the `kitchen help` subcommand which will list all

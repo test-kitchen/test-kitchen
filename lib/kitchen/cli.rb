@@ -21,6 +21,7 @@ require "thor" # rubocop:disable Chef/Ruby/UnlessDefinedRequire
 require_relative "../kitchen"
 require_relative "box/cli"
 require_relative "generator/init"
+require_relative "selector_options"
 
 module Kitchen
   # The command line runner for Kitchen.
@@ -59,19 +60,17 @@ module Kitchen
 
     # The maximum number of concurrent instances that can run--which is a bit
     # high
-    MAX_CONCURRENCY = 9999
+    MAX_CONCURRENCY = SelectorOptions::MAX_CONCURRENCY
 
     attr_reader :config
 
     # Constructs a new instance.
-    def initialize(*args)
+    def initialize(args = [], local_options = {}, config = {})
       super
       $stdout.sync = true
-      @loader = Kitchen::Loader::YAML.new(
-        project_config: ENV["KITCHEN_YAML"] || ENV["KITCHEN_YML"],
-        local_config: ENV["KITCHEN_LOCAL_YAML"] || ENV["KITCHEN_LOCAL_YML"],
-        global_config: ENV["KITCHEN_GLOBAL_YAML"] || ENV["KITCHEN_GLOBAL_YML"]
-      )
+      return if config[:current_command]&.name == "completion"
+
+      @loader = Kitchen::Loader::YAML.from_environment
       @config = Kitchen::Config.new(
         loader: @loader
       )
@@ -79,49 +78,32 @@ module Kitchen
       @config.log_overwrite = Kitchen.env_log_overwrite unless Kitchen.env_log_overwrite.nil?
     end
 
-    # Sets the logging method_options
-    # @api private
-    def self.log_options(command = self)
-      command.method_option :log_level,
-        aliases: "-l",
-        desc: "Set the log level (debug, info, warn, error, fatal)"
-      command.method_option :log_overwrite,
-        desc: "Set to false to prevent log overwriting each time Test Kitchen runs",
-        type: :boolean
-      command.method_option :color,
-        type: :boolean,
-        lazy_default: $stdout.tty?,
-        desc: "Toggle color output for STDOUT logger"
+    def self.selector_options(command, owner = self)
+      SelectorOptions.for(command).each do |name, options|
+        owner.method_option(name, options.dup)
+      end
     end
 
-    # Sets the test_base_path method_options
-    # @api private
-    def self.test_base_path
-      method_option :test_base_path,
-        aliases: "-t",
-        desc: "Set the base path of the tests"
+    desc "completion SHELL", "Print the Bash, Zsh, or Fish completion script"
+    def completion(shell = nil)
+      return help("completion") if shell.nil? || %w{-h --help}.include?(shell)
+
+      require_relative "completion"
+      print Kitchen::Completion.script(shell)
+    end
+
+    desc "tui", "Open the interactive instance and log viewer"
+    def tui
+      unless self.class.interactive_terminal?
+        raise UserError, "The Test Kitchen TUI requires an interactive terminal."
+      end
+
+      require_relative "tui"
+      Kitchen::TUI.new(@loader).call
     end
 
     desc "list [INSTANCE|REGEXP|all]", "Lists one or more instances"
-    method_option :bare,
-      aliases: "-b",
-      type: :boolean,
-      desc: "List the name of each instance only, one per line"
-    method_option :json,
-      aliases: "-j",
-      type: :boolean,
-      desc: "Print data as JSON"
-    method_option :live,
-      type: :boolean,
-      desc: "Include driver-reported live instance status"
-    method_option :probe,
-      type: :boolean,
-      desc: "Probe transport connectivity in addition to driver status"
-    method_option :debug,
-      aliases: "-d",
-      type: :boolean,
-      desc: "[Deprecated] Please use `kitchen diagnose'"
-    log_options
+    selector_options :list
     # Lists one or more instances and their last known action state.
     #
     # @param args [Array<String>] instance names or regexps to match; matches
@@ -138,21 +120,7 @@ module Kitchen
     subcommand "box", Kitchen::Box::CLI
 
     desc "diagnose [INSTANCE|REGEXP|all]", "Show computed diagnostic configuration"
-    method_option :loader,
-      type: :boolean,
-      desc: "Include data loader diagnostics"
-    method_option :plugins,
-      type: :boolean,
-      desc: "Include plugin diagnostics"
-    method_option :instances,
-      type: :boolean,
-      default: true,
-      desc: "Include instances diagnostics"
-    method_option :all,
-      type: :boolean,
-      desc: "Include all diagnostics"
-    log_options
-    test_base_path
+    selector_options :diagnose
     # Prints the fully computed diagnostic configuration for one or more
     # instances, after all loader and plugin data has been merged.
     #
@@ -185,38 +153,12 @@ module Kitchen
         Change one or more instances from the current state to the #{action} state. Actions for all
         intermediate states will be executed. See https://kitchen.ci/ for further explanation.
       DESC
-      method_option :concurrency,
-        aliases: "-c",
-        type: :numeric,
-        lazy_default: MAX_CONCURRENCY,
-        desc: <<-DESC.gsub(/^\s+/, "").tr("\n", " ")
-          Run a #{action} against all matching instances concurrently. Only N
-          instances will run at the same time if a number is given.
-        DESC
-      method_option :parallel,
-        aliases: "-p",
-        type: :boolean,
-        desc: <<-DESC.gsub(/^\s+/, "").tr("\n", " ")
-          [Future DEPRECATION, use --concurrency]
-          Run a #{action} against all matching instances concurrently.
-        DESC
-      if action == :converge || action == :verify
-        method_option :debug,
-          aliases: "-D",
-          type: :boolean,
-          default: false,
-          desc: "Run the #{action} with debugging enabled."
-      end
-      method_option :fail_fast,
-        aliases: "-f",
-        type: :boolean,
-        desc: "Fail immediately when errors occur in concurrency mode"
-
-      test_base_path
-      log_options
+      selector_options action
       define_method(action) do |*args|
-        update_config!
-        perform(action, "action", args)
+        with_run_record(action, args) do
+          update_config!
+          perform(action, "action", args)
+        end
       end
     end
 
@@ -235,36 +177,10 @@ module Kitchen
       * always: instances will always be destroyed afterwards.\n
       * never: instances will never be destroyed afterwards.
     DESC
-    method_option :concurrency,
-      aliases: "-c",
-      type: :numeric,
-      lazy_default: MAX_CONCURRENCY,
-      desc: <<-DESC.gsub(/^\s+/, "").tr("\n", " ")
-        Run a test against all matching instances concurrently. Only N
-        instances will run at the same time if a number is given.
-      DESC
-    method_option :parallel,
-      aliases: "-p",
+    selector_options :test
+    method_option :exact,
       type: :boolean,
-      desc: <<-DESC.gsub(/^\s+/, "").tr("\n", " ")
-        [Future DEPRECATION, use --concurrency]
-        Run a test against all matching instances concurrently.
-      DESC
-    method_option :destroy,
-      aliases: "-d",
-      default: "passing",
-      desc: "Destroy strategy to use after testing (passing, always, never)."
-    method_option :auto_init,
-      type: :boolean,
-      default: false,
-      desc: "Invoke init command if .kitchen.yml is missing"
-    method_option :debug,
-      aliases: "-D",
-      type: :boolean,
-      default: false,
-      desc: "Run the converge and verify with debugging enabled."
-    test_base_path
-    log_options
+      desc: "Treat selectors as exact instance names."
     # Runs a full test cycle (destroy, create, converge, setup, verify,
     # destroy) against one or more instances.
     #
@@ -272,13 +188,15 @@ module Kitchen
     #   all instances when empty
     # @return [void]
     def test(*args)
-      update_config!
-      ensure_initialized
-      perform("test", "test", args)
+      with_run_record("test", args) do
+        update_config!
+        ensure_initialized
+        perform("test", "test", args)
+      end
     end
 
     desc "login INSTANCE|REGEXP", "Log in to one instance"
-    log_options
+    selector_options :login
     # Opens an interactive login session on a single instance.
     #
     # @param args [Array<String>] an instance name or regexp matching exactly
@@ -290,21 +208,7 @@ module Kitchen
     end
 
     desc "logs [INSTANCE|REGEXP|all]", "Show structured logs"
-    method_option :level,
-      desc: "Minimum log level to print (debug, info, warn, error, fatal)"
-    method_option :session_id,
-      desc: "Only print logs for the given instance session id"
-    method_option :all_sessions,
-      type: :boolean,
-      desc: "Print logs from all instance sessions; defaults to all instances"
-    method_option :format,
-      default: "text",
-      desc: "Output format (ndjson, text)"
-    method_option :follow,
-      aliases: "-f",
-      type: :boolean,
-      desc: "Follow the structured log file"
-    log_options
+    selector_options :logs
     # Prints the structured log events recorded for one or more instances.
     #
     # @param args [Array<String>] instance names or regexps to match; matches
@@ -321,7 +225,7 @@ module Kitchen
       end
 
       desc "export INSTANCE|REGEXP", "Export an existing instance as it is"
-      CLI.log_options(self)
+      CLI.selector_options(:snapshot_export, self)
       def export(target)
         CLI.new([], options, shell:).export_snapshot(target)
       end
@@ -338,10 +242,7 @@ module Kitchen
     end
 
     desc "doctor INSTANCE|REGEXP", "Check for common system problems"
-    log_options
-    method_option :all,
-      aliases: "-a",
-      desc: "Check all instances"
+    selector_options :doctor
     # Checks one or more instances for common system and configuration
     # problems.
     #
@@ -355,10 +256,7 @@ module Kitchen
 
     desc "exec INSTANCE|REGEXP -c REMOTE_COMMAND",
       "Execute command on one or more instances"
-    method_option :command,
-      aliases: "-c",
-      desc: "execute via ssh"
-    log_options
+    selector_options :exec
     # Executes a remote command on one or more instances over their
     # configured transport.
     #
@@ -407,6 +305,10 @@ module Kitchen
     tasks["init"].options = Kitchen::Generator::Init.class_options
 
     class << self
+      def interactive_terminal?
+        $stdin.tty? && $stdout.tty? && ENV["TERM"] != "dumb"
+      end
+
       private
 
       # Ensure that any failing commands exit non-zero.
@@ -424,6 +326,24 @@ module Kitchen
     # @api private
     def logger
       Kitchen.logger
+    end
+
+    def with_run_record(action, args)
+      retain = options[:retain_runs]
+      retain = %w{1 true yes}.include?(ENV["KITCHEN_RETAIN_RUNS"].to_s.downcase) if retain.nil?
+      return yield unless retain || options[:run_id_file]
+
+      require_relative "run_record"
+
+      selector = action == "test" ? args : args.take(1)
+      record = RunRecord.new(command: action, selector:, id_file: options[:run_id_file],
+        retained_at: retain ? @config.log_root : nil)
+      @config.run_record = record if record.retaining?
+      result = yield
+      completed = true
+      result
+    ensure
+      record&.finish(completed ? "passed" : "failed", exception: $!)
     end
 
     # Update and finalize options for logging, concurrency, and other concerns.
@@ -447,6 +367,12 @@ module Kitchen
         log_level,
         log_overwrite
       )
+
+      if @config.run_record
+        Kitchen.logger.structured_logdev.event_observer = ->(event, payload) do
+          @config.run_record.record(payload) unless event[:instance]
+        end
+      end
 
       update_parallel!
     end

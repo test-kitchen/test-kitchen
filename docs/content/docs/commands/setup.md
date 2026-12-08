@@ -7,7 +7,7 @@ menu:
     weight: 20
 ---
 
-Prepares one or more instances for verification by installing whatever the configured [verifier](/docs/verifiers) needs on the instance.
+Runs the setup lifecycle step for one or more instances.
 
 ```bash
 kitchen setup [INSTANCE|REGEXP|all]
@@ -15,7 +15,7 @@ kitchen setup [INSTANCE|REGEXP|all]
 
 If the instance does not exist or has not been converged, `setup` performs those actions first.
 
-### Flags
+## Flags
 
 | Flag | Alias | Description |
 | ---- | ---- | ---- |
@@ -27,8 +27,12 @@ If the instance does not exist or has not been converged, `setup` performs those
 | `--log-overwrite` | | Set to `false` to keep old log files. |
 | `--color` | | Toggle color output. |
 
-### When you need it
+## When you need it
 
-Rarely. `kitchen verify` runs setup automatically, and the modern InSpec verifier does most of its work from the workstation rather than by installing software on the instance, so setup is often a no-op.
+Use `kitchen setup` to run configured
+[setup lifecycle hooks](/docs/reference/lifecycle-hooks) and stop before
+verification. Kitchen records a successful setup in the instance state.
 
-It remains a distinct lifecycle state because verifiers such as [Busser-based serverspec](/docs/verifiers/serverspec) do need to install a test harness and its dependencies onto the instance. Running `setup` on its own is useful when you want to pay that installation cost once — for example, priming an instance before running `kitchen verify` repeatedly against it.
+`kitchen verify` runs any pending lifecycle steps, including setup, before
+calling the configured [verifier](/docs/verifiers). Verifier-specific work,
+such as installing the Busser test harness, happens during verification.
