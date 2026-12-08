@@ -1,6 +1,10 @@
 ---
 "on":
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - '.github/workflows/docs.yml'
   push:
     branches:
       - main

@@ -33,3 +33,13 @@ jobs:
       - uses: jdx/mise-action@v5
       - name: Build the documentation site
         run: mise run docs:build
+
+  docs-final:
+    if: ${{ always() }}
+    needs: docs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require documentation checks to pass
+        env:
+          DOCS_RESULT: ${{ needs.docs.result }}
+        run: test "$DOCS_RESULT" = success
