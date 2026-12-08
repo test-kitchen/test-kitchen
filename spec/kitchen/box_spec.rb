@@ -426,7 +426,7 @@ describe "remote box archives" do
     end
   end
 
-  it "loads a named registry box through the shared source and checks its SHA-256" do
+  it "loads a named registry box from the first verified archive source" do
     protocol = lambda do |port|
       architecture = Kitchen::Box::Catalog.host_architecture
       provider = { name: "utm", architecture: architecture, checksum_type: "sha256", checksum: @digest }
@@ -440,22 +440,26 @@ describe "remote box archives" do
       body = JSON.generate(name: "fixture/ubuntu", versions: versions)
       "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
     end
-    requests = serve(protocol, "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+    requests = serve(protocol, "404 Not Found\r\nContent-Length: 0\r\n\r\n",
+      "200 OK\r\nContent-Length: 3\r\n\r\nbad", "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
       driver_class = Struct.new(:config) do
         include Kitchen::Box::Source
         public :box_source, :release_box_source
       end
-      driver = driver_class.new({ box: { name: "fixture/ubuntu", version_requirement: ">= 1, < 2" },
+      box = {
+        name: "fixture/ubuntu", version_requirement: ">= 1, < 2", mirrors: ["#{url}?mirror=first", "#{url}?mirror=second"]
+      }
+      driver = driver_class.new({ box: box,
         box_registry: url.delete_suffix("/archive.box"), box_cache: @cache.root })
       state = {}
       path = driver.box_source("utm", state) {}
       _(File.read(path)).must_equal "box"
       _(state.fetch(:box_cache_lease).fetch(:digest)).must_equal @digest
-      _(JSON.generate(state)).wont_include "/new.box"
+      _(JSON.generate(state)).wont_match(%r{/new.box|mirror=})
       driver.release_box_source(state)
       _(state).must_be_empty
     end
-    _(requests).must_equal ["/api/v1/box/fixture/ubuntu", "/new.box"]
+    _(requests).must_equal ["/api/v1/box/fixture/ubuntu", "/new.box", "/archive.box?mirror=first", "/archive.box?mirror=second"]
   end
 
   it "retries a leased registry archive offline and rejects source changes and corrupt bytes" do
@@ -522,7 +526,8 @@ describe "remote box archives" do
       body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "2", providers: [artifact] }])
       "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
     end
-    requests = serve(metadata, metadata, "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+    requests = serve(metadata, metadata, "404 Not Found\r\nContent-Length: 0\r\n\r\n",
+      "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
       registry = url.delete_suffix("/archive.box")
       args = %w{--name fixture/ubuntu --provider utm --version 1 --json}
 
@@ -530,12 +535,23 @@ describe "remote box archives" do
       _(JSON.parse(output).values_at("outdated", "latest_version")).must_equal [true, "2"]
       refute File.exist?(@cache.root)
 
-      output, = capture_io { Kitchen::Box::CLI.start(["update", "--metadata-url", url, "--cache", @cache.root, *args]) }
+      output, = capture_io do
+        Kitchen::Box::CLI.start(["update", "--metadata-url", url, "--archive-mirrors", "#{url}?mirror=archive",
+          "--cache", @cache.root, *args])
+      end
       _(JSON.parse(output).fetch("cached")).must_equal true
       _(@cache.prune_plan.fetch(:removable).first.fetch(:sha256)).must_equal @digest
       _(@cache.prune_plan.fetch(:protected)).must_be_empty
     end
-    _(requests).must_equal ["/api/v1/box/fixture/ubuntu", "/archive.box", "/new.box"]
+    _(requests).must_equal ["/api/v1/box/fixture/ubuntu", "/archive.box", "/new.box", "/archive.box?mirror=archive"]
+  end
+
+  it "rejects invalid registry mirror settings without loading metadata" do
+    origin = "https://example.invalid"
+    [false, [], origin, ["http://example.invalid/archive.box"]].each do |mirrors|
+      error = assert_raises(Kitchen::UserError) { Kitchen::Box::Registry.new(origin, mirrors: mirrors) }
+      _(error.message).must_include "nonempty list of supported URLs"
+    end
   end
 
   it "fails closed when explicit metadata advertises an unsupported checksum" do

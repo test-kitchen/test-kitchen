@@ -11,9 +11,14 @@ module Kitchen
       BOX_NAME = %r{\A[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\z}
       MAX_METADATA_BYTES = 4 * 1024 * 1024
 
-      def initialize(origin, metadata_url: nil)
+      def initialize(origin, metadata_url: nil, mirrors: nil)
+        if !mirrors.nil? && !Catalog.valid_mirrors?(mirrors)
+          raise UserError, "Registry archive mirrors must be a nonempty list of supported URLs"
+        end
+
         @origin = origin
         @metadata_url = metadata_url
+        @mirrors = mirrors&.map(&:dup)
       end
 
       def catalog(name)
@@ -76,9 +81,13 @@ module Kitchen
             end
             next unless artifact["architecture"].is_a?(String) && !artifact["architecture"].empty?
 
-            { "name" => name, "version" => version["version"], "provider" => artifact["name"],
+            entry = {
+              "name" => name, "version" => version["version"], "provider" => artifact["name"],
               "architecture" => artifact["architecture"], "url" => artifact["url"], "checksum_type" => artifact["checksum_type"],
-              "sha256" => artifact["checksum"], "bytes" => artifact["bytes"] }
+              "sha256" => artifact["checksum"], "bytes" => artifact["bytes"]
+            }
+            entry["mirrors"] = @mirrors if @mirrors
+            entry
           end
         end
       end
