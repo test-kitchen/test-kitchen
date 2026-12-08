@@ -1,6 +1,11 @@
 ---
 "on":
   workflow_call:
+    inputs:
+      docs-only:
+        description: Run only documentation checks
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,6 +16,7 @@ concurrency:
 
 jobs:
   cookstyle:
+    if: ${{ !inputs.docs-only }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -40,6 +46,7 @@ jobs:
         run: bundle exec cookstyle --chefstyle
 
   yamllint:
+    if: ${{ !inputs.docs-only }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -57,3 +64,14 @@ jobs:
           globs: |
             *.md
             !CHANGELOG.md
+
+  docs-build:
+    if: inputs.docs-only
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+      - name: Build the documentation site
+        run: mise run docs:build
