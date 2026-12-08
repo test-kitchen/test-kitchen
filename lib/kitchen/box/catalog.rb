@@ -25,6 +25,12 @@ module Kitchen
         end
       end
 
+      def self.parse_version(value)
+        return unless value.is_a?(String) && !value.strip.empty? && Gem::Version.correct?(value)
+
+        Gem::Version.new(value)
+      end
+
       def initialize(manifest)
         raise UserError, "Specify a box manifest with --manifest or #{ENV_KEY}" if manifest.to_s.empty?
 
@@ -73,10 +79,10 @@ module Kitchen
         constraints = Gem::Requirement.new(*requirement.split(",", -1).map(&:strip))
         compatible = entries(name: name, provider: provider, architecture: architecture).filter_map do |entry|
           raw_version = entry.fetch("version")
-          next if raw_version.strip.empty? || !Gem::Version.correct?(raw_version)
+          version = self.class.parse_version(raw_version)
+          next unless version
           next if digest && entry.fetch("sha256") != digest
 
-          version = Gem::Version.new(raw_version)
           next if version.prerelease? && !constraints.prerelease?
           next unless constraints.satisfied_by?(version)
 
