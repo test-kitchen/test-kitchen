@@ -12,7 +12,8 @@ cinc = File.join(__dir__, "cinc")
 # The Go CLI's embedded Ruby must not load the runner's Bundler setup.
 cinc_env = ENV.keys.grep(/\A(?:BUNDLE.*|GEM_HOME|GEM_PATH|RUBYLIB|RUBYOPT|RUBYGEMS_GEMDEPS)\z/).to_h { |name| [name, nil] }
 case command
-when "install"
+when "install", "update"
+  # The Go CLI resolves the fixture's local cookbooks from scratch on install.
   abort "Expected one Policyfile path" unless policyfile && destination.nil?
 
   exec cinc_env, cinc, "policy", "install", policyfile, "--output", policyfile.sub(/\.rb\z/, ".lock.json")
