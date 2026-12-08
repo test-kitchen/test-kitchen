@@ -17,12 +17,32 @@
 
 require_relative "../../spec_helper"
 
+require "open3"
+require "tmpdir"
 require "kitchen/errors"
 require "kitchen/util"
 require "kitchen/loader/yaml"
 
 class Yamled
   attr_accessor :foo
+end
+
+describe "Kitchen YAML loader in a plugin process" do
+  it "renders templates when only the ERB version has been loaded" do
+    Dir.mktmpdir do |dir|
+      config = File.join(dir, "kitchen.yml")
+      File.write(config, "answer: <%= 6 * 7 %>\n")
+      lib = File.expand_path("../../../lib", __dir__)
+      render = <<~RUBY
+        loader = Kitchen::Loader::YAML.new(project_config: ARGV.fetch(0), process_global: false, process_local: false)
+        puts loader.read.fetch(:answer)
+      RUBY
+      output, status = Open3.capture2e(Gem.ruby, "-I", lib, "-rerb/version", "-rkitchen/loader/yaml", "-e", render, config)
+
+      assert status.success?, output
+      _(output.strip).must_equal "42"
+    end
+  end
 end
 
 describe Kitchen::Loader::YAML do

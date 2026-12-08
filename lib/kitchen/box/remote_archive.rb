@@ -23,17 +23,19 @@ module Kitchen
         false
       end
 
-      def initialize(url)
+      def initialize(url, ca_file: nil, authorization: nil)
         @url = url
+        @ca_file = ca_file
+        @authorization = authorization
       end
 
-      def download(destination, bytes: nil)
+      def download(destination, bytes: nil, max_bytes: nil)
         url = @url
         6.times do
           raise UserError, "Unsupported remote box URL" unless self.class.valid_url?(url)
 
           uri = URI.parse(url)
-          location = request(uri, destination, bytes)
+          location = request(uri, destination, bytes, max_bytes)
           return unless location
 
           redirect = URI.join(uri.to_s, location)
@@ -46,27 +48,53 @@ module Kitchen
         raise UserError, "Too many redirects while downloading remote box"
       rescue URI::Error, SocketError, SystemCallError, IOError, Timeout::Error, OpenSSL::SSL::SSLError,
              Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError, Net::ProtocolError => e
-        raise UserError, "Cannot download remote box (#{e.class})"
+        raise UserError, "Cannot download remote box (#{e.class})", cause: nil
       end
 
       private
 
-      def request(uri, destination, bytes)
+      def certificate_store
+        @certificate_store ||= OpenSSL::X509::Store.new.tap do |store|
+          raise UserError, "Box download CA certificates must be in a readable file" unless File.file?(@ca_file)
+
+          certificates = OpenSSL::X509::Certificate.load_file(@ca_file)
+          store.set_default_paths
+          certificates.each { |certificate| store.add_cert(certificate) }
+        end
+      rescue OpenSSL::X509::CertificateError, OpenSSL::X509::StoreError, SystemCallError, ArgumentError
+        raise UserError, "Cannot load box download CA certificates", cause: nil
+      end
+
+      def request(uri, destination, bytes, max_bytes)
         proxy = LOOPBACK.include?(uri.hostname) ? nil : :ENV
         http = Net::HTTP.new(uri.hostname, uri.port, proxy)
         http.use_ssl = uri.scheme == "https"
+        http.cert_store = certificate_store if http.use_ssl? && @ca_file
         http.open_timeout = 10
         http.read_timeout = 30
         http.max_retries = 0
-        http.request_get(uri.request_uri, "Accept-Encoding" => "identity") do |response|
+        headers = { "Accept-Encoding" => "identity" }
+        authorization = @authorization&.call(uri)
+        headers["Authorization"] = authorization if authorization
+        http.request_get(uri.request_uri, headers) do |response|
           if REDIRECTS.include?(response.code)
             return response["location"] || raise(UserError, "Remote box redirect has no location")
           end
           raise UserError, "Remote box download returned HTTP #{response.code}" unless response.code == "200"
 
           remaining = bytes || response.content_length
+          limit = max_bytes
+          if limit && remaining && remaining > limit
+            raise UserError, "Remote box response exceeds the size limit"
+          end
+
           File.open(destination, "wb", 0o600) do |archive|
             response.read_body do |chunk|
+              if limit
+                limit -= chunk.bytesize
+                raise UserError, "Remote box response exceeds the size limit" if limit < 0
+              end
+
               if remaining
                 remaining -= chunk.bytesize
                 raise UserError, "Size mismatch while downloading remote box" if remaining < 0

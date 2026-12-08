@@ -15,6 +15,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+require_relative "instance_matrix"
+
 module Kitchen
   # Base configuration class for Kitchen. This class exposes configuration such
   # as the location of the Kitchen config file, instances, log_levels, etc.
@@ -68,6 +70,7 @@ module Kitchen
     #   Test Kitchen runs
     # @api private
     attr_accessor :log_overwrite
+    attr_accessor :run_record
 
     # @return [String] an absolute path to the directory containing test suites
     # @api private
@@ -119,17 +122,13 @@ module Kitchen
     # @return [Collection<Platform>] all defined platforms which will be used
     #   in convergence integration
     def platforms
-      @platforms ||= Collection.new(
-        data.platform_data.map { |pdata| Platform.new(pdata) }
-      )
+      instance_matrix.platforms
     end
 
     # @return [Collection<Suite>] all defined suites which will be used in
     #   convergence integration
     def suites
-      @suites ||= Collection.new(
-        data.suite_data.map { |sdata| Suite.new(sdata) }
-      )
+      instance_matrix.suites
     end
 
     private
@@ -140,14 +139,14 @@ module Kitchen
     # @api private
     def build_instances
       instances = []
-      suites.each do |suite|
-        platforms.each do |platform|
-          next unless platform_selected?(suite, platform)
-
-          instances << new_instance(suite, platform, instances.length)
-        end
+      InstanceMatrix.each_pair(self) do |suite, platform|
+        instances << new_instance(suite, platform, instances.length)
       end
       instances
+    end
+
+    def instance_matrix
+      @instance_matrix ||= InstanceMatrix.new(data)
     end
 
     # Returns an object which can generate configuration hashes for all the
@@ -175,22 +174,6 @@ module Kitchen
     # @api private
     def default_test_base_path
       File.join(kitchen_root, Kitchen::DEFAULT_TEST_DIR)
-    end
-
-    # Returns whether a platform passes a suite's include or exclude filters.
-    #
-    # @param suite [Suite] a suite with optional platform filters
-    # @param platform [Platform] the platform to check
-    # @return [Boolean] whether an instance should be built for the pair
-    # @api private
-    def platform_selected?(suite, platform)
-      if !suite.includes.empty?
-        suite.includes.include?(platform.name)
-      elsif !suite.excludes.empty?
-        !suite.excludes.include?(platform.name)
-      else
-        true
-      end
     end
 
     # Determines the String name for an Instance, given a Suite and a Platform.
@@ -273,7 +256,7 @@ module Kitchen
       name = instance_name(suite, platform)
       log_location = File.join(log_root, "#{name}.log").to_s
       structured_log_location = File.join(log_root, "#{name}.ndjson").to_s
-      Logger.new(
+      logger = Logger.new(
         stdout: STDOUT,
         color: Color::COLORS[index % Color::COLORS.size].to_sym,
         logdev: log_location,
@@ -289,6 +272,10 @@ module Kitchen
         },
         colorize: @colorize
       )
+      if run_record
+        logger.structured_logdev.event_observer = ->(_event, payload) { run_record.record(payload) }
+      end
+      logger
     end
 
     # Builds a newly configured LifecycleHooks object, for a given Suite and

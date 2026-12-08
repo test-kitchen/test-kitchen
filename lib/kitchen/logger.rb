@@ -631,6 +631,7 @@ module Kitchen
 
     # Internal class that emits one JSON object per log event.
     class StructuredLogdevLogger
+      attr_writer :event_observer
       include ::Logger::Severity
 
       # Maps stdlib Logger severity constants to their lowercase string names
@@ -855,7 +856,9 @@ module Kitchen
           event.compact!
           # One writev rather than two writes: the log device is opened with
           # sync = true, so each call is a syscall.
-          @logdev.write(JSON.generate(event), "\n")
+          payload = JSON.generate(event)
+          @logdev.write(payload, "\n")
+          @event_observer&.call(event, payload)
         end
         true
       end

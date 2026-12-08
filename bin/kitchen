@@ -5,7 +5,16 @@ Signal.trap("INT") { exit 1 }
 
 $LOAD_PATH.unshift File.join(File.dirname(__FILE__), %w{.. lib})
 require "rubygems" unless defined?(Gem)
+if ARGV.first == "__complete"
+  require "kitchen/completion"
+  Kitchen::Completion.query(ARGV.drop(1), $stdout)
+  exit
+end
+
 require "kitchen/cli"
 require "kitchen/errors"
 
-Kitchen.with_friendly_errors { Kitchen::CLI.start }
+Kitchen.with_friendly_errors do
+  args = ARGV.empty? && Kitchen::CLI.interactive_terminal? ? ["tui"] : ARGV
+  Kitchen::CLI.start(args)
+end

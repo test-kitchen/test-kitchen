@@ -251,6 +251,19 @@ describe Kitchen do
         end
       end
 
+      it "reports a plain exception extended with Kitchen::Error" do
+        failure = IOError.new("cannot open the log")
+        failure.extend(Kitchen::Error)
+
+        result = assert_raises(SystemExit) do
+          Kitchen.with_friendly_errors { raise failure }
+        end
+
+        assert_equal 20, result.status
+        assert_includes $stderr.string, "Class: IOError"
+        assert_includes $stderr.string, "cannot open the log"
+      end
+
       it "exits with 20" do
         go_boom
       rescue SystemExit => e

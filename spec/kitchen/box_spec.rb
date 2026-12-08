@@ -3,6 +3,7 @@
 
 require_relative "../spec_helper"
 require "open3"
+require "openssl"
 require "socket"
 require "tmpdir"
 require "kitchen/box/cli"
@@ -44,6 +45,25 @@ describe Kitchen::Box::Catalog do
     _(resolve(source)).must_equal File.realpath(File.join(@directory, "ubuntu.box"))
     _(source.entries(provider: "virtualbox").size).must_equal 1
     assert_raises(Kitchen::UserError) { resolve(source, version: "latest") }
+  end
+
+  it "selects the newest compatible stable version for the requested provider and architecture" do
+    first = @entry.merge("version" => "1.2.9")
+    latest = @entry.merge("version" => "1.2.10", "sha256" => "a" * 64)
+    source = catalog(first, latest, @entry.merge("version" => "1.3.0.pre"),
+      @entry.merge("version" => "1.5.0", "architecture" => "amd64"),
+      @entry.merge("version" => "1.6.0", "provider" => "virtualbox"),
+      @entry.merge("version" => "nightly"), @entry.merge("version" => " "))
+    selection = { name: @entry["name"], provider: "parallels", architecture: "arm64" }
+
+    _(source.find_compatible(**selection, requirement: ">= 1.2, < 2")).must_equal latest
+    _(source.find_compatible(**selection, requirement: ">= 1.2, < 2", digest: first["sha256"])).must_equal first
+    _(source.find_compatible(**selection, requirement: ">= 1.3.0.pre, < 2")["version"]).must_equal "1.3.0.pre"
+    assert_raises(Kitchen::UserError) { source.find_compatible(**selection, requirement: "~> 2.0") }
+    assert_raises(Kitchen::UserError) { source.find_compatible(**selection, requirement: ">= 1.2,") }
+    assert_raises(Kitchen::UserError) { source.find_compatible(**selection, requirement: "< 1") }
+    assert_raises(Kitchen::UserError) { source.find_compatible(**selection.merge(provider: nil), requirement: ">= 1") }
+    assert_raises(Kitchen::UserError) { source.find_compatible(**selection.merge(architecture: nil), requirement: ">= 1") }
   end
 
   it "rejects duplicate identities and paths that escape the manifest directory" do
@@ -89,6 +109,36 @@ describe Kitchen::Box::Catalog do
     end
     output, = capture_io { cli.start(["list", "--json", "--manifest", @manifest, "--provider", "virtualbox"]) }
     _(JSON.parse(output).map { |row| row.fetch("file") }).must_equal ["other.box"]
+  end
+
+  it "reports and caches a compatible update without creating an instance lease" do
+    File.write(File.join(@directory, "updated.box"), "new")
+    latest = @entry.merge("version" => "2.1", "file" => "updated.box", "sha256" => Digest::SHA256.hexdigest("new"))
+    catalog(latest, @entry.merge("version" => "3.0"), @entry.merge("version" => "2.2", "architecture" => "amd64"))
+    kitchen = File.expand_path("../../bin/kitchen", __dir__)
+    cache = File.join(File.dirname(@directory), "#{File.basename(@directory)}-cache")
+    args = ["--manifest", @manifest, "--name", @entry["name"], "--provider", "parallels",
+      "--architecture", "arm64", "--version", "2.0", "--requirement", "< 3", "--json"]
+
+    output, error, status = Open3.capture3({ "KITCHEN_BOX_CACHE" => cache }, RbConfig.ruby, kitchen, "box", "outdated", *args, chdir: @directory)
+    assert status.success?, error
+    _(JSON.parse(output).values_at("current_version", "latest_version", "outdated")).must_equal ["2.0", "2.1", true]
+    refute File.exist?(cache)
+
+    output, error, status = Open3.capture3(RbConfig.ruby, kitchen, "box", "update", *args, "--cache", cache, chdir: @directory)
+    assert status.success?, error
+    _(JSON.parse(output).fetch("cached")).must_equal true
+    plan = Kitchen::Box::Cache.new(cache).prune_plan
+    _(plan.fetch(:protected)).must_be_empty
+    _(plan.fetch(:removable).map { |row| row.fetch(:sha256) }).must_equal [latest.fetch("sha256")]
+    _(File.read(File.join(cache, latest.fetch("sha256"), "archive.box"))).must_equal "new"
+
+    args[args.index("2.0")] = "3.0"
+    output, error, status = Open3.capture3(RbConfig.ruby, kitchen, "box", "outdated", *args[0...-1], chdir: @directory)
+    assert status.success?, error
+    _(output).must_include "latest match: 2.1"
+  ensure
+    FileUtils.rm_rf(cache) if cache
   end
 
   it "reports readable archives and missing archives in human-readable doctor output" do
@@ -170,25 +220,36 @@ describe "remote box archives" do
     FileUtils.remove_entry(@directory)
   end
 
-  def serve(*responses)
+  def serve(*responses, tls: nil, request_headers: nil)
     TCPServer.open("127.0.0.1", 0) do |server|
+      listener = tls ? OpenSSL::SSL::SSLServer.new(server, tls) : server
       worker = Thread.new do
         responses.map do |response|
-          client = server.accept
+          client = listener.accept
           begin
+            flunk "Expected TLS handshake rejection" if response == :rejected_tls_handshake
+
             request = client.gets
+            headers = {}
             loop do
               header = client.gets
               break if header.nil? || header == "\r\n"
+
+              key, _, value = header.partition(":")
+              headers[key.downcase] = value.strip
             end
-            client.write("HTTP/1.1 #{response}")
+            request_headers << headers if request_headers
+            reply = response.respond_to?(:call) ? response.call(server.addr[1]) : response
+            client.write("HTTP/1.1 #{reply}")
             request.split[1]
           ensure
             client.close
           end
+        rescue OpenSSL::SSL::SSLError, Errno::ECONNRESET
+          raise unless response == :rejected_tls_handshake
         end
       end
-      yield "http://127.0.0.1:#{server.addr[1]}/archive.box"
+      yield "#{tls ? "https" : "http"}://127.0.0.1:#{server.addr[1]}/archive.box"
       assert worker.join(5), "Expected all loopback requests to reach the server"
       worker.value
     ensure
@@ -197,10 +258,40 @@ describe "remote box archives" do
     end
   end
 
-  def remote_catalog(url)
+  def tls_fixture
+    key = OpenSSL::PKey::EC.generate("prime256v1")
+    certificate = OpenSSL::X509::Certificate.new
+    certificate.version = 2
+    certificate.serial = 1
+    certificate.subject = OpenSSL::X509::Name.parse("/CN=Kitchen box test")
+    certificate.issuer = certificate.subject
+    certificate.public_key = key
+    certificate.not_before = Time.now - 60
+    certificate.not_after = Time.now + 3600
+    extensions = OpenSSL::X509::ExtensionFactory.new(certificate, certificate)
+    certificate.add_extension(extensions.create_extension("basicConstraints", "CA:TRUE", true))
+    certificate.add_extension(extensions.create_extension("subjectAltName", "IP:127.0.0.1"))
+    certificate.sign(key, OpenSSL::Digest.new("SHA256"))
+
+    ca_file = File.join(@directory, "box-ca.pem")
+    File.binwrite(ca_file, certificate.to_pem)
+    context = OpenSSL::SSL::SSLContext.new
+    context.cert = certificate
+    context.key = key
+    [context, ca_file]
+  end
+
+  def registry_metadata_response(archive_url)
+    provider = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture,
+                 checksum_type: "sha256", checksum: @digest, url: archive_url }
+    body = JSON.generate(name: "test/ubuntu", versions: [{ version: "2.0", providers: [provider] }])
+    "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+  end
+
+  def remote_catalog(url, **extra)
     File.write(@manifest, JSON.generate([{
       name: "bento/ubuntu-24.04", version: "202510.26.0", provider: "virtualbox",
-      architecture: "arm64", bytes: 3, sha256: @digest, url: url
+      architecture: "arm64", bytes: 3, sha256: @digest, url: url, **extra
     }]))
     source = Kitchen::Box::Catalog.new(@manifest)
     [source, source.entries.first]
@@ -225,6 +316,153 @@ describe "remote box archives" do
     end
     platform = Struct.new(:name).new("ubuntu-24.04")
     driver.new({ box_cache: @cache.root }.merge(config), Struct.new(:platform).new(platform))
+  end
+
+  it "trusts a configured CA for named registry metadata and the selected archive" do
+    tls, ca_file = tls_fixture
+    metadata = ->(port) { registry_metadata_response("https://127.0.0.1:#{port}/payload.box") }
+    payload = "200 OK\r\nContent-Length: 3\r\n\r\nbox"
+    requests = serve(metadata, payload, tls: tls) do |url|
+      origin = url.delete_suffix("/archive.box")
+      driver = url_driver(box_registry: origin, box: { name: "test/ubuntu", version: "2.0" },
+        box_download_ca_file: File.basename(ca_file), kitchen_root: @directory)
+      state = {}
+      archive = driver.box_source("utm", state) {}
+      _(File.binread(archive)).must_equal "box"
+      _(state.inspect).wont_include ca_file
+      driver.release_box_source(state)
+    end
+    _(requests).must_equal ["/api/v1/box/test/ubuntu", "/payload.box"]
+  end
+
+  it "checks direct URLs and manifest archives with the same CA option" do
+    tls, ca_file = tls_fixture
+    payload = "200 OK\r\nContent-Length: 3\r\n\r\nbox"
+    serve(payload, payload, tls: tls) do |url|
+      driver = url_driver(box_url: url, box_sha256: @digest, box_download_ca_file: ca_file)
+      state = {}
+      _(File.binread(driver.box_source("utm", state) {})).must_equal "box"
+      driver.release_box_source(state)
+
+      remote_catalog(url)
+      der_file = File.join(@directory, "box-ca.der")
+      File.binwrite(der_file, tls.cert.to_der)
+      output, = capture_io do
+        Kitchen::Box::CLI.start(["doctor", "--manifest", @manifest, "--checksum", "--json", "--ca-file", der_file])
+      end
+      _(JSON.parse(output).first.fetch("checksum_verified")).must_equal true
+    end
+  end
+
+  it "authorises registry HTTPS requests but withholds the token on a cross-origin archive redirect" do
+    tls, ca_file = tls_fixture
+    registry_headers = []
+    mirror_headers = []
+    env = "KITCHEN_TEST_BOX_REGISTRY_BEARER"
+    token = "fixture-token.Value-_="
+    payload = "200 OK\r\nContent-Length: 3\r\n\r\nbox"
+
+    serve(payload, tls: tls, request_headers: mirror_headers) do |mirror_url|
+      metadata = ->(port) { registry_metadata_response("https://127.0.0.1:#{port}/private.box") }
+      same_origin_redirect = "302 Found\r\nLocation: /resolved.box\r\nContent-Length: 0\r\n\r\n"
+      redirect = "302 Found\r\nLocation: #{mirror_url}\r\nContent-Length: 0\r\n\r\n"
+      serve(metadata, same_origin_redirect, redirect, tls: tls, request_headers: registry_headers) do |url|
+        driver = url_driver(box_registry: url.delete_suffix("/archive.box"), box: { name: "test/ubuntu", version: "2.0" },
+          box_download_ca_file: ca_file, box_registry_token_env: env)
+        state = {}
+        with_env(env => token) do
+          archive = driver.box_source("utm", state) {}
+          _(File.binread(archive)).must_equal "box"
+        end
+        with_env(env => nil) { _(File.binread(driver.box_source("utm", state) {})).must_equal "box" }
+        _(state.inspect).wont_include token
+        driver.release_box_source(state)
+      end
+    end
+
+    _(registry_headers.map { |headers| headers.fetch("authorization") }).must_equal ["Bearer #{token}"] * 3
+    refute mirror_headers.first.key?("authorization")
+  end
+
+  it "reports invalid registry tokens without connecting or exposing their values" do
+    env = "KITCHEN_TEST_BOX_REGISTRY_BEARER"
+    registry = Kitchen::Box::Registry.new("https://127.0.0.1:1", token_env: env)
+    [nil, "", "secret\r\nextra", "secret=extra"].each do |token|
+      with_env(env => token) do
+        error = assert_raises(Kitchen::UserError) { registry.catalog("test/ubuntu") }
+        _(error.message).must_include "must hold a valid bearer token"
+        _(error.message).wont_include "secret"
+      end
+    end
+
+    registry = Kitchen::Box::Registry.new("http://127.0.0.1:1", token_env: env)
+    with_env(env => "fixture-token") do
+      error = assert_raises(Kitchen::UserError) { registry.catalog("test/ubuntu") }
+      _(error.message).must_include "requires HTTPS"
+    end
+  end
+
+  it "rejects invalid byte sequences as Kitchen credential errors" do
+    invalid = "secret\xff".b.force_encoding("UTF-8")
+    origin = "https://127.0.0.1:1"
+    error = assert_raises(Kitchen::UserError) { Kitchen::Box::Registry.new(origin, token_env: invalid) }
+    _(error.message).must_equal "Registry token setting must name an environment variable"
+
+    env = "KITCHEN_TEST_BOX_REGISTRY_BEARER"
+    registry = Kitchen::Box::Registry.new(origin, token_env: env)
+    ENV.stubs(:[]).with(env).returns(invalid)
+    error = assert_raises(Kitchen::UserError) { registry.catalog("test/ubuntu") }
+    _(error.message).must_include "must hold a valid bearer token"
+    _(error.message).wont_include "secret"
+  end
+
+  it "requires valid certificate trust and keeps checking hostnames with custom CAs" do
+    tls, ca_file = tls_fixture
+    serve(:rejected_tls_handshake, :rejected_tls_handshake, tls: tls) do |url|
+      destination = File.join(@directory, "no-archive.box")
+      error = assert_raises(Kitchen::UserError) { Kitchen::Box::RemoteArchive.new(url).download(destination) }
+      _(error.message).must_include "SSLError"
+
+      wrong_host = url.sub("127.0.0.1", "localhost")
+      error = assert_raises(Kitchen::UserError) do
+        Kitchen::Box::RemoteArchive.new(wrong_host, ca_file: ca_file).download(destination)
+      end
+      _(error.message).must_include "SSLError"
+      refute File.exist?(destination)
+    end
+  end
+
+  it "rejects an invalid configured bundle before connecting" do
+    ca_file = File.join(@directory, "broken.pem")
+    File.write(ca_file, "invalid")
+    error = assert_raises(Kitchen::UserError) do
+      Kitchen::Box::RemoteArchive.new("https://127.0.0.1:1/archive.box", ca_file: ca_file).download(@manifest)
+    end
+    _(error.message).must_equal "Cannot load box download CA certificates"
+    _(error.cause).must_be_nil
+    refute File.exist?(@manifest)
+  end
+
+  it "reports invalid CA configuration paths as a Kitchen error" do
+    driver = url_driver(box_url: "https://example.invalid/archive.box", box_download_ca_file: "bad\0path")
+    error = assert_raises(Kitchen::ActionFailed) { driver.validate_remote_box_source("utm") }
+    _(error.message).must_equal "Invalid file path in driver.box_download_ca_file"
+  end
+
+  it "rejects a PEM file containing only a certificate revocation list" do
+    tls, ca_file = tls_fixture
+    crl = OpenSSL::X509::CRL.new
+    crl.issuer = tls.cert.subject
+    crl.last_update = Time.now - 60
+    crl.next_update = Time.now + 3600
+    crl.sign(tls.key, OpenSSL::Digest.new("SHA256"))
+    File.binwrite(ca_file, crl.to_pem)
+
+    error = assert_raises(Kitchen::UserError) do
+      Kitchen::Box::RemoteArchive.new("https://127.0.0.1:1/archive.box", ca_file: ca_file).download(@manifest)
+    end
+    _(error.message).must_equal "Cannot load box download CA certificates"
+    refute File.exist?(@manifest)
   end
 
   it "expands a template and reuses the archive during an unpinned retry" do
@@ -318,6 +556,200 @@ describe "remote box archives" do
       _(File.binread(path)).must_equal "box"
     end
     _(@cache.fetch(source, entry, SecureRandom.uuid)).must_equal path
+  end
+
+  it "uses the primary without asking its mirror when the primary verifies" do
+    requests = serve("200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      source, entry = remote_catalog(url, mirrors: ["#{url}?mirror=secret"])
+      _(File.binread(@cache.prefetch(source, entry))).must_equal "box"
+    end
+    _(requests).must_equal ["/archive.box"]
+  end
+
+  it "tries mirrors in order and verifies the same archive pins for each" do
+    requests = serve("503 Unavailable\r\nContent-Length: 0\r\n\r\n",
+      "200 OK\r\nContent-Length: 3\r\n\r\nbad", "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      source, entry = remote_catalog(url, mirrors: ["#{url}?mirror=1", "#{url}?mirror=2"])
+      _(File.binread(@cache.prefetch(source, entry))).must_equal "box"
+    end
+    _(requests).must_equal ["/archive.box", "/archive.box?mirror=1", "/archive.box?mirror=2"]
+  end
+
+  it "redacts mirror credentials and leaves no published archive when every source fails" do
+    serve("503 Unavailable\r\nContent-Length: 0\r\n\r\n", "200 OK\r\nContent-Length: 3\r\n\r\nbad") do |url|
+      source, entry = remote_catalog("#{url}?token=private", mirrors: ["#{url}?token=mirror-secret"])
+      output, = capture_io { Kitchen::Box::CLI.start(["list", "--manifest", @manifest, "--json"]) }
+      _(JSON.parse(output).first.fetch("mirrors")).must_equal [url]
+      error = assert_raises(Kitchen::UserError) { @cache.prefetch(source, entry) }
+      _(error.message).must_include "source 1: Remote box download returned HTTP 503"
+      _(error.message).must_include "source 2: SHA-256"
+      _(error.message).wont_match(/private|mirror-secret/)
+      refute File.exist?(File.join(@cache.root, @digest, "archive.box"))
+    end
+  end
+
+  it "reports the redacted mirror that verified in doctor" do
+    serve("503 Unavailable\r\nContent-Length: 0\r\n\r\n", "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      mirror = url.sub("archive.box", "mirror.box")
+      remote_catalog(url, mirrors: ["#{mirror}?token=private"])
+      output, = capture_io do
+        Kitchen::Box::CLI.start(["doctor", "--manifest", @manifest, "--checksum"])
+      end
+      _(output.strip).must_equal "OK  #{mirror}"
+    end
+  end
+
+  it "does not include source text from malformed JSON in the exception" do
+    File.write(@manifest, '[{"mirrors":[x,"https://example.invalid/?token=secret"]}]')
+    error = assert_raises(Kitchen::UserError) { Kitchen::Box::Catalog.new(@manifest) }
+    _(error.message).must_include "invalid JSON"
+    _(error.message).wont_include "secret"
+    _(error.cause).must_be_nil
+  end
+
+  it "rejects malformed and insecure mirror settings before acquisition" do
+    primary = "https://example.invalid/archive.box"
+    [[], primary, ["http://example.invalid/archive.box"], [{ url: primary }]].each do |mirrors|
+      assert_raises(Kitchen::UserError) { remote_catalog(primary, mirrors: mirrors) }
+    end
+  end
+
+  it "loads a named registry box from the first verified archive source" do
+    protocol = lambda do |port|
+      architecture = Kitchen::Box::Catalog.host_architecture
+      provider = { name: "utm", architecture: architecture, checksum_type: "sha256", checksum: @digest }
+      versions = [
+        { version: "1.0", providers: [provider.merge(checksum_type: "md5", url: "http://127.0.0.1:#{port}/old.box")] },
+        { version: "1.1", providers: [provider.merge(url: "http://127.0.0.1:#{port}/new.box")] },
+        { version: "1.2", status: "revoked", providers: [provider] },
+        { version: "1.3", providers: [provider.merge(name: "parallels")] },
+        { version: "1.4", providers: [provider.merge(architecture: "i386")] },
+      ]
+      body = JSON.generate(name: "fixture/ubuntu", versions: versions)
+      "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+    end
+    requests = serve(protocol, "404 Not Found\r\nContent-Length: 0\r\n\r\n",
+      "200 OK\r\nContent-Length: 3\r\n\r\nbad", "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      driver_class = Struct.new(:config) do
+        include Kitchen::Box::Source
+        public :box_source, :release_box_source
+      end
+      box = {
+        name: "fixture/ubuntu", version_requirement: ">= 1, < 2", mirrors: ["#{url}?mirror=first", "#{url}?mirror=second"]
+      }
+      driver = driver_class.new({ box: box,
+        box_registry: url.delete_suffix("/archive.box"), box_cache: @cache.root })
+      state = {}
+      path = driver.box_source("utm", state) {}
+      _(File.read(path)).must_equal "box"
+      _(state.fetch(:box_cache_lease).fetch(:digest)).must_equal @digest
+      _(JSON.generate(state)).wont_match(%r{/new.box|mirror=})
+      driver.release_box_source(state)
+      _(state).must_be_empty
+    end
+    _(requests).must_equal ["/api/v1/box/fixture/ubuntu", "/new.box", "/archive.box?mirror=first", "/archive.box?mirror=second"]
+  end
+
+  it "retries a leased registry archive offline and rejects source changes and corrupt bytes" do
+    metadata = lambda do |port|
+      artifact = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
+                   checksum: @digest, url: "http://127.0.0.1:#{port}/box.tar?archive=secret" }
+      body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1", providers: [artifact] }])
+      "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+    end
+    driver_class = Struct.new(:config) do
+      include Kitchen::Box::Source
+      public :box_source, :release_box_source
+    end
+    state = {}
+    driver = path = nil
+    serve(metadata, "200 OK\r\nContent-Length: 3\r\n\r\nbox", metadata) do |url|
+      driver = driver_class.new({
+        box: { name: "fixture/ubuntu", version_requirement: ">= 1", metadata_url: "#{url}?metadata=secret" },
+        box_cache: @cache.root,
+      })
+      path = driver.box_source("utm", state) {}
+      _(state.dig(:box_cache_lease, :url_fingerprint)).must_match(/\A[a-f0-9]{64}\z/)
+      _(JSON.generate(state)).wont_include "secret"
+      original = state.fetch(:box_cache_lease).delete(:url_fingerprint)
+      checkpoints = 0
+      _(driver.box_source("utm", state) { checkpoints += 1 }).must_equal path
+      _(state.dig(:box_cache_lease, :url_fingerprint)).must_equal original
+      _(checkpoints).must_equal 1
+    end
+
+    _(driver.box_source("utm", state) { flunk "Unexpected checkpoint" }).must_equal path
+    driver.config[:box][:version_requirement] = ">= 2"
+    error = assert_raises(Kitchen::ActionFailed) { driver.box_source("utm", state) {} }
+    _(error.message).must_include "Run kitchen destroy"
+    driver.config[:box][:version_requirement] = ">= 1"
+    File.write(path, "bad")
+    error = assert_raises(Kitchen::ActionFailed) { driver.box_source("utm", state) {} }
+    _(error.message).must_include "Cannot download remote box"
+    driver.release_box_source(state)
+    _(state).must_be_empty
+  end
+
+  it "verifies an explicit metadata URL and rejects mismatched bytes before publishing" do
+    metadata = lambda do |port|
+      provider = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
+                   checksum: @digest, url: "http://127.0.0.1:#{port}/payload.box" }
+      body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1", providers: [provider] }])
+      "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+    end
+    requests = serve(metadata, "200 OK\r\nContent-Length: 3\r\n\r\nbad", "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      source = Kitchen::Box::Registry.new(nil, metadata_url: url).catalog("fixture/ubuntu")
+      entry = source.find(name: "fixture/ubuntu", version: "1", provider: "utm")
+      _(assert_raises(Kitchen::UserError) { @cache.prefetch(source, entry) }.message).must_include "SHA-256"
+      refute File.exist?(File.join(@cache.root, @digest, "archive.box"))
+      _(File.read(@cache.prefetch(source, entry))).must_equal "box"
+    end
+    _(requests).must_equal ["/archive.box", "/payload.box", "/payload.box"]
+  end
+
+  it "checks registry versions and prefetches from explicit metadata without acquiring a lease" do
+    metadata = lambda do |port|
+      artifact = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
+                   checksum: @digest, url: "http://127.0.0.1:#{port}/new.box" }
+      body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "2", providers: [artifact] }])
+      "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+    end
+    requests = serve(metadata, metadata, "404 Not Found\r\nContent-Length: 0\r\n\r\n",
+      "200 OK\r\nContent-Length: 3\r\n\r\nbox") do |url|
+      registry = url.delete_suffix("/archive.box")
+      args = %w{--name fixture/ubuntu --provider utm --version 1 --json}
+
+      output, = capture_io { Kitchen::Box::CLI.start(["outdated", "--registry", registry, *args]) }
+      _(JSON.parse(output).values_at("outdated", "latest_version")).must_equal [true, "2"]
+      refute File.exist?(@cache.root)
+
+      output, = capture_io do
+        Kitchen::Box::CLI.start(["update", "--metadata-url", url, "--archive-mirrors", "#{url}?mirror=archive",
+          "--cache", @cache.root, *args])
+      end
+      _(JSON.parse(output).fetch("cached")).must_equal true
+      _(@cache.prune_plan.fetch(:removable).first.fetch(:sha256)).must_equal @digest
+      _(@cache.prune_plan.fetch(:protected)).must_be_empty
+    end
+    _(requests).must_equal ["/api/v1/box/fixture/ubuntu", "/archive.box", "/new.box", "/archive.box?mirror=archive"]
+  end
+
+  it "rejects invalid registry mirror settings without loading metadata" do
+    origin = "https://example.invalid"
+    [false, [], origin, ["http://example.invalid/archive.box"]].each do |mirrors|
+      error = assert_raises(Kitchen::UserError) { Kitchen::Box::Registry.new(origin, mirrors: mirrors) }
+      _(error.message).must_include "nonempty list of supported URLs"
+    end
+  end
+
+  it "fails closed when explicit metadata advertises an unsupported checksum" do
+    body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1",
+                                                              providers: [{ name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "md5" }] }])
+    requests = serve("200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}") do |url|
+      source = Kitchen::Box::Registry.new(nil, metadata_url: url)
+      _(assert_raises(Kitchen::UserError) { source.catalog("fixture/ubuntu").find(name: "fixture/ubuntu", version: "1", provider: "utm") }.message).must_include "SHA-256"
+    end
+    _(requests).must_equal ["/archive.box"]
   end
 
   it "reports rejected HTTPS proxy connections as JSON download failures" do
@@ -460,6 +892,24 @@ describe Kitchen::Box::Cache do
     _(@cache.prune_plan.fetch(:removable)).must_be_empty
   end
 
+  it "does not publish a downloaded archive until its identity is recorded" do
+    digest = @entry.fetch("sha256")
+    @cache.define_singleton_method(:remember_identity) { |*| raise IOError, "fixture interruption" }
+    assert_raises(Kitchen::UserError) { @cache.fetch(@catalog, @entry, SecureRandom.uuid) }
+    refute File.exist?(File.join(@cache.root, digest, "archive.box"))
+  end
+
+  it "does not publish a new lease for an existing archive before recording its identity" do
+    @cache.prefetch(@catalog, @entry)
+    digest = @entry.fetch("sha256")
+    token = SecureRandom.uuid
+    second_entry = @entry.merge("name" => "renamed/ubuntu-24.04")
+    @cache.define_singleton_method(:remember_identity) { |*| raise IOError, "fixture interruption" }
+
+    assert_raises(Kitchen::UserError) { @cache.fetch(@catalog, second_entry, token) }
+    _(@cache.verified_leased_archive(digest, token)).must_be_nil
+  end
+
   it "restores a damaged cache copy from the verified source" do
     token = SecureRandom.uuid
     path = @cache.fetch(@catalog, @entry, token)
@@ -480,8 +930,107 @@ describe Kitchen::Box::Cache do
     _(@cache.prune_plan(name: other.fetch("name"), provider: "virtualbox").fetch(:protected)).must_be_empty
     @cache.release(@entry.fetch("sha256"), token)
     _(@cache.prune_plan.fetch(:reclaimable_bytes)).must_equal 3
-    _(@cache.prune_plan(provider: "virtualbox").fetch(:reclaimable_bytes)).must_equal 3
-    _(@cache.prune_plan(provider: "parallels").fetch(:reclaimable_bytes)).must_equal 3
+    _(@cache.prune_plan(provider: "virtualbox").fetch(:reclaimable_bytes)).must_equal 0
+    _(@cache.prune_plan(provider: "parallels").fetch(:reclaimable_bytes)).must_equal 0
+    _(@cache.prune(provider: "parallels").fetch(:removed)).must_be_empty
+    assert File.file?(path)
+  end
+
+  it "removes only the requested unleased archive and preserves the lock for reuse" do
+    token = SecureRandom.uuid
+    path = @cache.fetch(@catalog, @entry, token)
+    digest = @entry.fetch("sha256")
+    other_file = File.join(@catalog.directory, "other.box")
+    File.write(other_file, "alt")
+    other = @entry.merge("file" => "other.box", "sha256" => Digest::SHA256.hexdigest("alt"))
+    untouched = @cache.prefetch(@catalog, other)
+    lock = File.join(File.dirname(path), "lock")
+    inode = File.stat(lock).ino
+
+    _(@cache.prune(sha256: digest).fetch(:removed)).must_be_empty
+    @cache.release(digest, token)
+
+    kitchen = File.expand_path("../../bin/kitchen", __dir__)
+    output, error, status = Open3.capture3(RbConfig.ruby, kitchen, "box", "remove", digest,
+      "--cache", @cache.root, "--json", chdir: @directory)
+    assert status.success?, error
+    _(JSON.parse(output).fetch("reclaimed_bytes")).must_equal 3
+    refute File.exist?(path)
+    assert File.file?(untouched)
+    _(File.stat(lock).ino).must_equal inode
+    _(File.read(@cache.fetch(@catalog, @entry, token))).must_equal "box"
+  end
+
+  it "lists every matching cached identity and republishes an independent checked copy offline" do
+    path = @cache.prefetch(@catalog, @entry)
+    other = @entry.merge("provider" => "utm")
+    @cache.prefetch(@catalog, other)
+    digest = @entry.fetch("sha256")
+    kitchen = File.expand_path("../../bin/kitchen", __dir__)
+    env = { "KITCHEN_BOX_MANIFEST" => nil }
+    run = ->(*args) { Open3.capture3(env, RbConfig.ruby, kitchen, "box", *args, "--cache", @cache.root, "--json", chdir: @directory) }
+
+    output, error, status = run.call("cached")
+    assert status.success?, error
+    _(JSON.parse(output).map { |row| row.fetch("provider") }.sort).must_equal ["utm", @entry.fetch("provider")].sort
+
+    output, error, status = run.call("cached", "--provider", "utm")
+    assert status.success?, error
+    _(JSON.parse(output).map { |row| row.fetch("provider") }).must_equal ["utm"]
+
+    archive = File.join(@directory, "repackaged.box")
+    output, error, status = run.call("repackage", digest, archive)
+    assert status.success?, error
+    _(JSON.parse(output).fetch("path")).must_equal File.realpath(archive)
+    _(Digest::SHA256.file(archive).hexdigest).must_equal digest
+    _(File.stat(archive).mode & 0o777).must_equal 0o600 unless Gem.win_platform?
+    refute File.identical?(archive, path)
+    _, error, status = run.call("repackage", digest, archive)
+    refute status.success?
+    _(error).must_include "already exists"
+    _(Digest::SHA256.file(archive).hexdigest).must_equal digest
+
+    File.write(path, "bad")
+    corrupt = File.join(@directory, "corrupt.box")
+    _, error, status = run.call("repackage", digest, corrupt)
+    refute status.success?
+    _(error).must_include "SHA-256 mismatch"
+    refute File.exist?(corrupt)
+    refute File.exist?(File.join(@cache.root, "inside.box"))
+    assert_raises(Kitchen::UserError) { @cache.repackage(digest, File.join(@cache.root, "inside.box")) }
+  end
+
+  it "preserves a cached archive when it is also beside the configured source manifest" do
+    path = @cache.prefetch(@catalog, @entry)
+    manifest = File.join(File.dirname(path), "source.json")
+    File.write(manifest, JSON.generate([@entry.merge("file" => "archive.box")]))
+    kitchen = File.expand_path("../../bin/kitchen", __dir__)
+    nested = File.join(File.dirname(path), "nested")
+    Dir.mkdir(nested)
+    link = File.join(@directory, "fixture-link")
+    File.symlink(nested, link)
+    env = { "KITCHEN_BOX_MANIFEST" => "#{link}/../source.json" }
+    %w{--apply --dry-run}.each do |mode|
+      _, error, status = Open3.capture3(env, RbConfig.ruby, kitchen, "box", "prune", mode,
+        "--cache", @cache.root, chdir: @directory)
+      refute status.success?
+      _(error).must_include "outside the manifest directory"
+    end
+    _(File.read(path)).must_equal "box"
+    assert File.file?(manifest)
+  end
+
+  it "rechecks a lease acquired after the prune preview under the entry lock" do
+    path = @cache.prefetch(@catalog, @entry)
+    catalog, entry, token = @catalog, @entry, SecureRandom.uuid
+    @cache.define_singleton_method(:prune_plan) do |**filters|
+      super(**filters).tap { fetch(catalog, entry, token) }
+    end
+
+    result = @cache.prune
+    _(result.fetch(:removed)).must_be_empty
+    _(result.fetch(:protected).first.fetch(:reason)).must_equal "in use by a Kitchen instance"
+    assert File.file?(path)
   end
 
   it "rejects a cache destination containing the source manifest directory" do
@@ -574,6 +1123,38 @@ describe Kitchen::Box::Source do
 
       driver.config[:box] = { name: "bento/ubuntu-24.04" }
       _(assert_raises(Kitchen::ActionFailed) { driver.box_source("parallels", state) }.message).must_match(/exact version/)
+    end
+  end
+
+  it "keeps a leased version on retry and selects the newer archive for a fresh instance" do
+    Dir.mktmpdir do |directory|
+      source = File.join(directory, "source")
+      Dir.mkdir(source)
+      manifest = File.join(source, "manifest.json")
+      entries = %w{1.0 1.1}.map do |version|
+        file = "#{version}.box"
+        File.write(File.join(source, file), version)
+        { "name" => "ubuntu", "version" => version, "provider" => "utm", "file" => file,
+          "architecture" => Kitchen::Box::Catalog.host_architecture, "bytes" => version.bytesize,
+          "sha256" => Digest::SHA256.hexdigest(version) }
+      end
+      File.write(manifest, JSON.generate(entries.first(1)))
+      driver = driver_class.new({
+        box: { name: "ubuntu", version_requirement: ">= 1.0, < 2" }, kitchen_root: directory,
+        box_manifest: manifest, box_cache: File.join(directory, "cache")
+      })
+      state = {}
+      first = driver.box_source("utm", state) {}
+      File.write(manifest, JSON.generate(entries))
+      _(driver.box_source("utm", state) { flunk "Unexpected checkpoint" }).must_equal first
+      _(File.read(first)).must_equal "1.0"
+
+      fresh = {}
+      _(File.read(driver.box_source("utm", fresh) {})).must_equal "1.1"
+      driver.release_box_source(state)
+      driver.release_box_source(fresh)
+      _(state).must_be_empty
+      _(fresh).must_be_empty
     end
   end
 
