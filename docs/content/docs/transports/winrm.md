@@ -24,6 +24,13 @@ The username used for authenticating to the test instance. This defaults to `adm
 
 The password used for authenticating to the test instance.
 
+#### ca_trust_path
+
+For `winrm_transport: ssl`, the path to a PEM CA certificate or OpenSSL hashed
+CA directory used to verify the WinRM server. This enables peer verification by
+default when set. An explicit `no_ssl_peer_verification` setting overrides that
+default. Use a hostname that matches the server certificate.
+
 #### client_cert
 
 The path to a local client certificate used as the CA for authentication in lieu of a username and password. Client certs only work with local accounts on the remote host per WinRM documentation. The client cert (when created with OpenSSL) and if applicable the CA cert need to be pre-installed on the remote server in order for certificate authentication to work. Requires the client_key option. When `client_cert` and `client_key` are provided the username and password will be ignored.
