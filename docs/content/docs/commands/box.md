@@ -108,9 +108,10 @@ kitchen box repackage SHA256 /path/to/exported.box
 ```
 
 Repackage verifies the copied archive's checksum, preserves the original
-provider payload and metadata, and publishes a private file without
-overwriting an existing destination. Choose a destination outside the cache.
-Neither command contacts the catalogue.
+provider payload and metadata, and refuses to overwrite an existing
+destination. Choose a destination outside the cache. On Unix-like systems,
+the archive uses mode 0600. On Windows, use a destination directory with
+permissions appropriate for the archive. Neither command contacts the catalogue.
 
 ## Download a box from a configured URL
 
@@ -175,3 +176,13 @@ The update commands also accept `--registry` or `--metadata-url` in place of
 kitchen box outdated --registry https://boxes.example.com --name bento/ubuntu-24.04 --provider utm --version 202510.26.0
 kitchen box update --registry https://boxes.example.com --name bento/ubuntu-24.04 --provider utm --version 202510.26.0
 ```
+
+
+After Kitchen verifies and leases a registry archive, a retry can use that
+archive while the registry is offline. The retry checks the original selector,
+cache location, lease and archive digest. If the archive is missing or corrupt,
+Kitchen needs live metadata to retrieve the original digest. Destroy the
+instance before changing its registry or version selector.
+
+A lease saved before selector fingerprints were added needs one online retry.
+Kitchen records the current selector only if it resolves to the saved digest.

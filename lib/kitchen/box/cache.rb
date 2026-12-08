@@ -58,10 +58,13 @@ module Kitchen
         with_lock(directory) do
           leases = File.join(directory, "leases")
           create_directory(leases)
-          create_lease(File.join(leases, token)) if token
           archive = File.join(directory, "archive.box")
-          populate(directory, catalog, entry) unless catalog.archive_matches?(entry, archive)
-          remember_identity(directory, entry)
+          if catalog.archive_matches?(entry, archive)
+            remember_identity(directory, entry)
+          else
+            populate(directory, catalog, entry)
+          end
+          create_lease(File.join(leases, token)) if token
           archive
         end
       rescue SystemCallError, IOError => e
@@ -69,6 +72,31 @@ module Kitchen
       end
 
       private :store
+
+      def verified_leased_archive(digest, token)
+        validate_root
+        validate_token(token)
+        directory = entry_path(digest)
+        return unless existing_directory?(directory)
+
+        lock = File.join(directory, "lock")
+        leases = File.join(directory, "leases")
+        archive = File.join(directory, "archive.box")
+        return unless regular_file?(lock)
+
+        File.open(lock, "rb") do |file|
+          file.flock(File::LOCK_SH)
+          next unless same_cache_entry?(directory, file, lock) && existing_directory?(leases)
+          next unless regular_file?(File.join(leases, token)) && regular_file?(archive)
+          next unless File.size(archive) > 0 && Digest::SHA256.file(archive).hexdigest == digest
+
+          archive
+        end
+      rescue Errno::ENOENT
+        nil
+      rescue SystemCallError, IOError => e
+        raise UserError, "Cannot check cached box lease (#{e.class})"
+      end
 
       def release(digest, token)
         validate_token(token)
@@ -205,12 +233,13 @@ module Kitchen
       end
 
       def validate_cleanup_location(manifest)
-        source = begin
-          File.dirname(File.realpath(manifest))
-                 rescue Errno::ENOENT
-                   physical_path(File.dirname(manifest))
-        end
-        validate_location(root, source)
+        validate_location(root, manifest_directory(manifest))
+      end
+
+      def manifest_directory(manifest)
+        File.dirname(File.realpath(manifest))
+      rescue Errno::ENOENT
+        physical_path(File.dirname(manifest))
       end
 
       def physical_path(path)
@@ -296,6 +325,7 @@ module Kitchen
           catalog.stage_verified_archive(entry, archive,
             mismatch: "SHA-256 or size mismatch while caching #{entry.values_at(*Catalog::IDENTITY).join(" ")}")
 
+          remember_identity(directory, entry)
           File.rename(archive, File.join(directory, "archive.box"))
         end
       end

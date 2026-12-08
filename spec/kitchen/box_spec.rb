@@ -250,7 +250,7 @@ describe "remote box archives" do
   def remote_catalog(url, **extra)
     File.write(@manifest, JSON.generate([{
       name: "bento/ubuntu-24.04", version: "202510.26.0", provider: "virtualbox",
-      architecture: "arm64", bytes: 3, sha256: @digest, url: url, **extra,
+      architecture: "arm64", bytes: 3, sha256: @digest, url: url, **extra
     }]))
     source = Kitchen::Box::Catalog.new(@manifest)
     [source, source.entries.first]
@@ -458,10 +458,50 @@ describe "remote box archives" do
     _(requests).must_equal ["/api/v1/box/fixture/ubuntu", "/new.box"]
   end
 
+  it "retries a leased registry archive offline and rejects source changes and corrupt bytes" do
+    metadata = lambda do |port|
+      artifact = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
+                   checksum: @digest, url: "http://127.0.0.1:#{port}/box.tar?archive=secret" }
+      body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1", providers: [artifact] }])
+      "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+    end
+    driver_class = Struct.new(:config) do
+      include Kitchen::Box::Source
+      public :box_source, :release_box_source
+    end
+    state = {}
+    driver = path = nil
+    serve(metadata, "200 OK\r\nContent-Length: 3\r\n\r\nbox", metadata) do |url|
+      driver = driver_class.new({
+        box: { name: "fixture/ubuntu", version_requirement: ">= 1", metadata_url: "#{url}?metadata=secret" },
+        box_cache: @cache.root,
+      })
+      path = driver.box_source("utm", state) {}
+      _(state.dig(:box_cache_lease, :url_fingerprint)).must_match(/\A[a-f0-9]{64}\z/)
+      _(JSON.generate(state)).wont_include "secret"
+      original = state.fetch(:box_cache_lease).delete(:url_fingerprint)
+      checkpoints = 0
+      _(driver.box_source("utm", state) { checkpoints += 1 }).must_equal path
+      _(state.dig(:box_cache_lease, :url_fingerprint)).must_equal original
+      _(checkpoints).must_equal 1
+    end
+
+    _(driver.box_source("utm", state) { flunk "Unexpected checkpoint" }).must_equal path
+    driver.config[:box][:version_requirement] = ">= 2"
+    error = assert_raises(Kitchen::ActionFailed) { driver.box_source("utm", state) {} }
+    _(error.message).must_include "Run kitchen destroy"
+    driver.config[:box][:version_requirement] = ">= 1"
+    File.write(path, "bad")
+    error = assert_raises(Kitchen::ActionFailed) { driver.box_source("utm", state) {} }
+    _(error.message).must_include "Cannot download remote box"
+    driver.release_box_source(state)
+    _(state).must_be_empty
+  end
+
   it "verifies an explicit metadata URL and rejects mismatched bytes before publishing" do
     metadata = lambda do |port|
       provider = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
-        checksum: @digest, url: "http://127.0.0.1:#{port}/payload.box" }
+                   checksum: @digest, url: "http://127.0.0.1:#{port}/payload.box" }
       body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1", providers: [provider] }])
       "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
     end
@@ -478,7 +518,7 @@ describe "remote box archives" do
   it "checks registry versions and prefetches from explicit metadata without acquiring a lease" do
     metadata = lambda do |port|
       artifact = { name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "sha256",
-        checksum: @digest, url: "http://127.0.0.1:#{port}/new.box" }
+                   checksum: @digest, url: "http://127.0.0.1:#{port}/new.box" }
       body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "2", providers: [artifact] }])
       "200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
     end
@@ -500,7 +540,7 @@ describe "remote box archives" do
 
   it "fails closed when explicit metadata advertises an unsupported checksum" do
     body = JSON.generate(name: "fixture/ubuntu", versions: [{ version: "1",
-      providers: [{ name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "md5" }] }])
+                                                              providers: [{ name: "utm", architecture: Kitchen::Box::Catalog.host_architecture, checksum_type: "md5" }] }])
     requests = serve("200 OK\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}") do |url|
       source = Kitchen::Box::Registry.new(nil, metadata_url: url)
       _(assert_raises(Kitchen::UserError) { source.catalog("fixture/ubuntu").find(name: "fixture/ubuntu", version: "1", provider: "utm") }.message).must_include "SHA-256"
@@ -646,6 +686,24 @@ describe Kitchen::Box::Cache do
     _(@cache.prune_plan.fetch(:protected)).must_be_empty
     File.write(File.join(File.dirname(path), "metadata.json"), "{")
     _(@cache.prune_plan.fetch(:removable)).must_be_empty
+  end
+
+  it "does not publish a downloaded archive until its identity is recorded" do
+    digest = @entry.fetch("sha256")
+    @cache.define_singleton_method(:remember_identity) { |*| raise IOError, "fixture interruption" }
+    assert_raises(Kitchen::UserError) { @cache.fetch(@catalog, @entry, SecureRandom.uuid) }
+    refute File.exist?(File.join(@cache.root, digest, "archive.box"))
+  end
+
+  it "does not publish a new lease for an existing archive before recording its identity" do
+    @cache.prefetch(@catalog, @entry)
+    digest = @entry.fetch("sha256")
+    token = SecureRandom.uuid
+    second_entry = @entry.merge("name" => "renamed/ubuntu-24.04")
+    @cache.define_singleton_method(:remember_identity) { |*| raise IOError, "fixture interruption" }
+
+    assert_raises(Kitchen::UserError) { @cache.fetch(@catalog, second_entry, token) }
+    _(@cache.verified_leased_archive(digest, token)).must_be_nil
   end
 
   it "restores a damaged cache copy from the verified source" do
@@ -879,7 +937,7 @@ describe Kitchen::Box::Source do
       File.write(manifest, JSON.generate(entries.first(1)))
       driver = driver_class.new({
         box: { name: "ubuntu", version_requirement: ">= 1.0, < 2" }, kitchen_root: directory,
-        box_manifest: manifest, box_cache: File.join(directory, "cache"),
+        box_manifest: manifest, box_cache: File.join(directory, "cache")
       })
       state = {}
       first = driver.box_source("utm", state) {}
