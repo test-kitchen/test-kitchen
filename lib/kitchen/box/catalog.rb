@@ -4,6 +4,7 @@
 require "digest" unless defined?(Digest)
 require "json" unless defined?(JSON)
 require "rbconfig" unless defined?(RbConfig)
+require "rubygems" unless defined?(Gem::Requirement)
 require "kitchen/errors"
 require_relative "remote_archive"
 
@@ -59,6 +60,34 @@ module Kitchen
         end
 
         entry
+      end
+
+      def find_compatible(name:, requirement:, provider:, architecture: self.class.host_architecture, digest: nil)
+        unless [name, provider, architecture].all? { |value| value.is_a?(String) && !value.empty? }
+          raise UserError, "Box resolution requires a name, provider and architecture"
+        end
+        unless requirement.is_a?(String) && !requirement.strip.empty?
+          raise UserError, "Box version requirement must be a nonempty string"
+        end
+
+        constraints = Gem::Requirement.new(*requirement.split(",", -1).map(&:strip))
+        compatible = entries(name: name, provider: provider, architecture: architecture).filter_map do |entry|
+          raw_version = entry.fetch("version")
+          next if raw_version.strip.empty? || !Gem::Version.correct?(raw_version)
+          next if digest && entry.fetch("sha256") != digest
+
+          version = Gem::Version.new(raw_version)
+          next if version.prerelease? && !constraints.prerelease?
+          next unless constraints.satisfied_by?(version)
+
+          [version, raw_version, entry]
+        end
+        selected = compatible.max_by { |version, raw_version, _| [version, raw_version] }
+        return selected.last if selected
+
+        raise UserError, "No box matches #{name} #{requirement} (#{provider}/#{architecture}) in #{@manifest}"
+      rescue Gem::Requirement::BadRequirementError
+        raise UserError, "Invalid box version requirement: #{requirement.inspect}"
       end
 
       def verify(entry, checksum: false)
