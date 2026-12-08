@@ -215,6 +215,16 @@ jobs:
           time printf '%s:%s\n' "$machine_user" "$machine_pass" | sudo chpasswd
           TIMEFORMAT='sudoers: %3R s'
           time printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$machine_user" | sudo tee -a /etc/sudoers > /dev/null
+
+          # Runner images can disable password authentication by default.
+          printf '\nMatch User %s Address 127.0.0.1,::1\n    PasswordAuthentication yes\n' "$machine_user" |
+            sudo tee -a /etc/ssh/sshd_config > /dev/null
+          sudo /usr/sbin/sshd -t
+          for address in 127.0.0.1 ::1; do
+            sudo /usr/sbin/sshd -T -C "user=$machine_user,host=localhost,addr=$address,laddr=$address,lport=$machine_port" |
+              grep -Fx 'passwordauthentication yes'
+          done
+          sudo systemctl reload ssh.service
       - name: Verify Linux
         id: verify-linux
         run: |
