@@ -11,7 +11,7 @@ platforms:
   - name: localhost
     provisioner:
       install_strategy: skip
-      cinc_omnibus_root: /opt/cinc
+      cinc_omnibus_root: /opt/cinc-workstation
   - name: windows-winrm
     provisioner:
       install_strategy: skip

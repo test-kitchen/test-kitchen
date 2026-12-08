@@ -9,7 +9,7 @@ platforms:
   - name: localhost
     provisioner:
       install_strategy: skip
-      cinc_omnibus_root: /opt/cinc
+      cinc_omnibus_root: /opt/cinc-workstation
       command_prefix: "cd /tmp; unset BUNDLE_GEMFILE BUNDLE_PATH BUNDLE_BIN BUNDLE_BIN_bundle_BIN BUNDLE_BIN_PATH BUNDLE_APP_CONFIG BUNDLER_VERSION BUNDLE_WITHOUT RUBYGEMS_GEMDEPS RUBYOPT RUBYLIB GEM_PATH GEM_HOME;"
   - name: windows-winrm
     provisioner:

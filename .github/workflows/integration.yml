@@ -118,11 +118,9 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
-      - name: Install Cinc Client and Policyfile CLI
+      - name: Install Cinc Workstation
         if: ${{ matrix.kitchen_yaml == 'exec' || matrix.kitchen_yaml == 'proxy' }}
-        run: |
-          bash .github/scripts/install-cinc-client.sh
-          bash .github/scripts/install-cinc-cli.sh
+        run: bash .github/scripts/install-cinc-workstation.sh
       - name: Setup Machine
         run: |
           sudo dscl . -create /Users/${{ env.machine_user }}
@@ -204,11 +202,9 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
-      - name: Install Cinc Client and Policyfile CLI
+      - name: Install Cinc Workstation
         if: ${{ matrix.kitchen_yaml == 'exec' || matrix.kitchen_yaml == 'proxy' }}
-        run: |
-          bash .github/scripts/install-cinc-client.sh
-          bash .github/scripts/install-cinc-cli.sh
+        run: bash .github/scripts/install-cinc-workstation.sh
       - name: Setup Machine
         if: matrix.kitchen_yaml == 'proxy' || matrix.kitchen_yaml == 'shell'
         'shell': bash
