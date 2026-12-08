@@ -4,6 +4,7 @@ require "rbconfig" unless defined?(RbConfig)
 require "shellwords" unless defined?(Shellwords)
 require "tempfile" unless defined?(Tempfile)
 require "yaml"
+require_relative "../run_report"
 
 module Kitchen
   class TUI
@@ -27,6 +28,7 @@ module Kitchen
         @error = nil
         @paths = @loader.configuration_paths
         @histories ||= {}
+        @retained ||= {}
         @instances = []
         return unless configured?
 
@@ -53,12 +55,38 @@ module Kitchen
         @histories[path] ||= History.new(path, instance.name)
       end
 
+      def refresh_histories
+        instances.each { |instance| history(instance).refresh }
+        paths = RunRecord.archive_paths(log_root)
+        @retained = paths.to_h do |path|
+          archive = @retained[path] || History.new(path)
+          archive.refresh
+          [path, archive]
+        end
+      end
+
+      def runs(instance)
+        current = history(instance).runs
+        return current.values if @retained.empty?
+
+        retained = @retained.each_value.reduce({}) { |all, archive| all.merge!(archive.runs_for(instance.name)) }
+        return current.values if retained.empty?
+
+        current.merge(retained).values.each_with_index.sort_by do |run, index|
+          [run.events.first.time, index]
+        end.map(&:first)
+      end
+
+      def brief(instance, run_id)
+        RunReport.new(log_root, self.class.selector([instance.name])).brief(run_id) { true }
+      end
+
       def status(instance)
         if job&.targets&.include?(instance.name)
           return "Running" unless %w{doctor list}.include?(job.action)
         end
 
-        last_run = history(instance).runs.values.last
+        last_run = runs(instance).last
         last_run&.status || (instance.last_error ? "Failed" : instance.last_action || "Ready")
       rescue SystemCallError => e
         @error = e.message
@@ -154,6 +182,10 @@ module Kitchen
       end
 
       private
+
+      def log_root
+        File.join(root, Kitchen::DEFAULT_LOG_DIR)
+      end
 
       def argv(action, targets, options)
         [RbConfig.ruby, @executable, *arguments(action, targets, options)]
