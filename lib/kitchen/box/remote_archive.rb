@@ -27,13 +27,13 @@ module Kitchen
         @url = url
       end
 
-      def download(destination, bytes: nil)
+      def download(destination, bytes: nil, max_bytes: nil)
         url = @url
         6.times do
           raise UserError, "Unsupported remote box URL" unless self.class.valid_url?(url)
 
           uri = URI.parse(url)
-          location = request(uri, destination, bytes)
+          location = request(uri, destination, bytes, max_bytes)
           return unless location
 
           redirect = URI.join(uri.to_s, location)
@@ -51,7 +51,7 @@ module Kitchen
 
       private
 
-      def request(uri, destination, bytes)
+      def request(uri, destination, bytes, max_bytes)
         proxy = LOOPBACK.include?(uri.hostname) ? nil : :ENV
         http = Net::HTTP.new(uri.hostname, uri.port, proxy)
         http.use_ssl = uri.scheme == "https"
@@ -65,8 +65,18 @@ module Kitchen
           raise UserError, "Remote box download returned HTTP #{response.code}" unless response.code == "200"
 
           remaining = bytes || response.content_length
+          limit = max_bytes
+          if limit && remaining && remaining > limit
+            raise UserError, "Remote box response exceeds the size limit"
+          end
+
           File.open(destination, "wb", 0o600) do |archive|
             response.read_body do |chunk|
+              if limit
+                limit -= chunk.bytesize
+                raise UserError, "Remote box response exceeds the size limit" if limit < 0
+              end
+
               if remaining
                 remaining -= chunk.bytesize
                 raise UserError, "Size mismatch while downloading remote box" if remaining < 0

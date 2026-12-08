@@ -12,7 +12,7 @@ module Kitchen
   module Box
     class Catalog
       IDENTITY = %w{name version provider architecture}.freeze
-      FIELDS = (IDENTITY + %w{file bytes sha256 url mirrors}).freeze
+      FIELDS = (IDENTITY + %w{file bytes sha256 url mirrors checksum_type}).freeze
       ENV_KEY = "KITCHEN_BOX_MANIFEST".freeze
 
       attr_reader :directory
@@ -31,12 +31,22 @@ module Kitchen
         Gem::Version.new(value)
       end
 
-      def initialize(manifest)
+      def self.for_registry(name, records)
+        new("registry metadata for #{name}", remote_records: records)
+      end
+
+      def initialize(manifest, remote_records: nil)
         raise UserError, "Specify a box manifest with --manifest or #{ENV_KEY}" if manifest.to_s.empty?
 
-        @manifest = File.realpath(manifest)
-        @directory = File.dirname(@manifest)
-        records = JSON.parse(File.read(@manifest))
+        @remote = !remote_records.nil?
+        if @remote
+          @manifest = manifest
+          records = remote_records
+        else
+          @manifest = File.realpath(manifest)
+          @directory = File.dirname(@manifest)
+          records = JSON.parse(File.read(@manifest))
+        end
         raise UserError, "Box manifest must contain an array: #{@manifest}" unless records.is_a?(Array)
 
         @entries = records.map.with_index(1) { |record, index| parse_entry(record, index) }
@@ -67,7 +77,7 @@ module Kitchen
           raise UserError, "No box matches #{name} #{version} (#{provider}/#{architecture}) in #{@manifest}"
         end
 
-        entry
+        selected_entry(entry)
       end
 
       def find_compatible(name:, requirement:, provider:, architecture: self.class.host_architecture, digest: nil)
@@ -91,7 +101,7 @@ module Kitchen
           [version, raw_version, entry]
         end
         selected = compatible.max_by { |version, raw_version, _| [version, raw_version] }
-        return selected.last if selected
+        return selected_entry(selected.last) if selected
 
         raise UserError, "No box matches #{name} #{requirement} (#{provider}/#{architecture}) in #{@manifest}"
       rescue Gem::Requirement::BadRequirementError
@@ -116,8 +126,8 @@ module Kitchen
       end
 
       def archive_matches?(entry, path)
-        File.file?(path) && !File.symlink?(path) && File.size(path) == entry.fetch("bytes") &&
-          Digest::SHA256.file(path).hexdigest == entry.fetch("sha256")
+        File.file?(path) && !File.symlink?(path) && (!entry["bytes"] || File.size(path) == entry["bytes"]) &&
+          File.size(path) > 0 && Digest::SHA256.file(path).hexdigest == entry.fetch("sha256")
       end
 
       def stage_verified_archive(entry, destination, mismatch:)
@@ -135,7 +145,7 @@ module Kitchen
         urls = [entry.fetch("url"), *entry["mirrors"]]
         failures = []
         urls.each.with_index(1) do |url, index|
-          RemoteArchive.new(url).download(destination, bytes: entry.fetch("bytes"))
+          RemoteArchive.new(url).download(destination, bytes: entry["bytes"])
           return url if archive_matches?(entry, destination)
 
           raise UserError, mismatch
@@ -148,23 +158,41 @@ module Kitchen
       end
 
       def parse_entry(record, index)
-        unless record.is_a?(Hash) && (IDENTITY + %w{sha256}).all? { |key| record[key].is_a?(String) && !record[key].empty? } &&
-            record["bytes"].is_a?(Integer) && record["bytes"] > 0 &&
-            /\A[0-9a-f]{64}\z/i.match?(record["sha256"]) &&
-            valid_archive?(record)
+        unless record.is_a?(Hash) && IDENTITY.all? { |key| record[key].is_a?(String) && !record[key].empty? } &&
+            (@remote || valid_pins?(record))
           raise UserError, "Invalid box manifest entry #{index} in #{@manifest}"
         end
 
         entry = record.slice(*FIELDS)
         entry.delete("url") if entry.key?("file")
         entry["mirrors"]&.each(&:freeze)
-        entry["sha256"] = entry["sha256"].downcase
+        entry["sha256"] = entry["sha256"].downcase if entry["sha256"].is_a?(String)
         entry.transform_values(&:freeze).freeze
+      end
+
+      def selected_entry(entry)
+        return entry unless @remote
+
+        unless entry["checksum_type"] == "sha256" && valid_pins?(entry)
+          raise UserError, "Registry archive requires a valid URL, SHA-256 checksum and optional positive byte count"
+        end
+
+        entry
+      end
+
+      def valid_pins?(record)
+        record["sha256"].is_a?(String) && /\A[0-9a-f]{64}\z/i.match?(record["sha256"]) &&
+          valid_size?(record) && valid_archive?(record)
+      end
+
+      def valid_size?(record)
+        bytes = record["bytes"]
+        (@remote && bytes.nil?) || (bytes.is_a?(Integer) && bytes > 0)
       end
 
       def valid_archive?(record)
         if record.key?("file")
-          return false if record.key?("mirrors")
+          return false if @remote || record.key?("mirrors")
 
           record["file"].is_a?(String) && record["file"].match?(%r{\A[^/\\:\x00]+\.box\z})
         else
