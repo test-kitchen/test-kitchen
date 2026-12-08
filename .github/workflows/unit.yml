@@ -26,7 +26,14 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
+      - name: Install completion test shells
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y fish zsh
       - name: Unit tests
+        env:
+          KITCHEN_REQUIRE_COMPLETION_SHELLS: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: bundle exec rake unit
 
   isolation:

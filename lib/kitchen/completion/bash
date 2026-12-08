@@ -1,0 +1,18 @@
+# Test Kitchen completion for Bash 5.
+(( BASH_VERSINFO[0] >= 5 )) || return 0
+
+_kitchen_complete() {
+    local context candidate
+    COMPREPLY=()
+    {
+        IFS= read -r -d '' context || return 0
+        [[ $context == instances ]] || return 0
+        compopt +o default
+        # Bash 5.3 can quote these as ordinary arguments.
+        compopt -o fullquote 2>/dev/null || compopt -o filenames
+        while IFS= read -r -d '' candidate; do
+            COMPREPLY+=("$candidate")
+        done
+    } < <(command "$1" __complete bash "${COMP_LINE:0:COMP_POINT}" "$2" 2>/dev/null)
+}
+complete -o default -F _kitchen_complete kitchen

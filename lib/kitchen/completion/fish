@@ -1,0 +1,25 @@
+# Test Kitchen completion for Fish.
+function __kitchen_instance_position
+    set -l words (commandline -xpc 2>/dev/null)
+    or set words (commandline -opc)
+    set -l prefix (commandline --current-token --cut-at-cursor)
+    set -l unescaped (string unescape -- "$prefix")
+    if set -q unescaped[1]
+        set prefix "$unescaped"
+    else
+        set prefix (string replace -r "^['\"]" '' -- "$prefix")
+    end
+    set -g __kitchen_instance_candidates (command kitchen __complete fish "$words[2]" "$prefix" $words[3..] 2>/dev/null | string split0)
+    if test "$__kitchen_instance_candidates[1]" = instances
+        return 0
+    end
+    set -e __kitchen_instance_candidates
+    return 1
+end
+
+function __kitchen_instance_names
+    printf '%s\n' $__kitchen_instance_candidates[2..]
+    set -e __kitchen_instance_candidates
+end
+
+complete -c kitchen -f -n __kitchen_instance_position -a '(__kitchen_instance_names)'
