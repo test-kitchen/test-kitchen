@@ -43,6 +43,8 @@ kitchen test -d never              # keep instances afterwards for debugging
 | `--test-base-path PATH` | `-t` | | Set the base path for tests. |
 | `--log-level LEVEL` | `-l` | | `debug`, `info`, `warn`, `error`, or `fatal`. |
 | `--log-overwrite` | | | Set to `false` to keep old log files. |
+| `--run-id-file PATH` | | | Write the run ID and start details as JSON before the test phases. |
+| `--retain-runs` | | `false` | Archive the latest run and the most recent failed run locally. |
 | `--color` | | | Toggle color output. |
 
 `kitchen test` does not accept `--fail-fast`.
