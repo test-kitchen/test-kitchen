@@ -11,7 +11,7 @@ module Kitchen
       BOX_NAME = %r{\A[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\z}
       MAX_METADATA_BYTES = 4 * 1024 * 1024
 
-      def initialize(origin, metadata_url: nil, mirrors: nil)
+      def initialize(origin, metadata_url: nil, mirrors: nil, ca_file: nil)
         if !mirrors.nil? && !Catalog.valid_mirrors?(mirrors)
           raise UserError, "Registry archive mirrors must be a nonempty list of supported URLs"
         end
@@ -19,15 +19,16 @@ module Kitchen
         @origin = origin
         @metadata_url = metadata_url
         @mirrors = mirrors&.map(&:dup)
+        @ca_file = ca_file
       end
 
       def catalog(name)
         url = metadata_endpoint(name)
         Dir.mktmpdir("kitchen-box-metadata-") do |stage|
           file = File.join(stage, "metadata.json")
-          RemoteArchive.new(url).download(file, max_bytes: MAX_METADATA_BYTES)
+          RemoteArchive.new(url, ca_file: @ca_file).download(file, max_bytes: MAX_METADATA_BYTES)
           metadata = JSON.parse(File.read(file))
-          Catalog.for_registry(name, records(metadata, name))
+          Catalog.for_registry(name, records(metadata, name), ca_file: @ca_file)
         end
       rescue JSON::ParserError
         raise UserError, "Invalid JSON in box registry metadata", cause: nil
