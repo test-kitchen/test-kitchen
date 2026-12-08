@@ -19,6 +19,10 @@ array with `name`, `version`, `provider`, `architecture`, `bytes` and
 - `file` is a `.box` filename in the manifest directory.
 - `url` points to a downloadable archive over HTTPS. HTTP is allowed only
   for loopback hosts. Redirects from HTTPS must stay on HTTPS.
+- A remote entry can add a nonempty `mirrors` array of URLs. Kitchen tries
+  the primary `url` first, then the mirrors in order if a download fails
+  or its archive does not match the pins. All sources must serve the same
+  `bytes` and `sha256`. List and doctor omit query strings for all sources.
 
 When a local entry has a `file` field, Kitchen ignores any accompanying `url`
 metadata for compatibility with existing catalogs.
