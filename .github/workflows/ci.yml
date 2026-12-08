@@ -25,3 +25,19 @@ jobs:
     uses: ./.github/workflows/integration.yml
     needs: [lint, unit]
     secrets: inherit
+
+  final:
+    if: ${{ always() }}
+    needs: [lint, unit, integration]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require each CI stage to pass
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          UNIT_RESULT: ${{ needs.unit.result }}
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
+        run: |
+          printf 'Lint: %s\nUnit: %s\nIntegration: %s\n' "$LINT_RESULT" "$UNIT_RESULT" "$INTEGRATION_RESULT"
+          test "$LINT_RESULT" = success &&
+            test "$UNIT_RESULT" = success &&
+            test "$INTEGRATION_RESULT" = success
