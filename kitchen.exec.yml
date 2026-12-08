@@ -14,7 +14,7 @@ platforms:
   - name: windows-winrm
     provisioner:
       install_strategy: skip
-      cinc_omnibus_root: 'C:\cinc-project\cinc'
+      cinc_omnibus_root: 'C:\cinc-project\cinc-workstation'
       command_prefix: "Set-Location $env:TEMP; $env:BUNDLE_GEMFILE=$null; $env:BUNDLE_PATH=$null; $env:BUNDLE_BIN=$null; $env:BUNDLE_BIN_PATH=$null; $env:BUNDLE_APP_CONFIG=$null; $env:BUNDLER_VERSION=$null; $env:BUNDLE_WITHOUT=$null; $env:RUBYGEMS_GEMDEPS=$null; $env:RUBYOPT=$null; $env:RUBYLIB=$null; $env:GEM_PATH=$null; $env:GEM_HOME=$null;"
   - name: windows-fips-ssh
     transport:
@@ -23,5 +23,5 @@ platforms:
       password: <%= ENV['machine_pass'] %>
     provisioner:
       install_strategy: skip
-      cinc_omnibus_root: 'C:\cinc-project\cinc'
+      cinc_omnibus_root: 'C:\cinc-project\cinc-workstation'
       command_prefix: "Set-Location $env:TEMP; $env:BUNDLE_GEMFILE=$null; $env:BUNDLE_PATH=$null; $env:BUNDLE_BIN=$null; $env:BUNDLE_BIN_PATH=$null; $env:BUNDLE_APP_CONFIG=$null; $env:BUNDLER_VERSION=$null; $env:BUNDLE_WITHOUT=$null; $env:RUBYGEMS_GEMDEPS=$null; $env:RUBYOPT=$null; $env:RUBYLIB=$null; $env:GEM_PATH=$null; $env:GEM_HOME=$null;"

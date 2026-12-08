@@ -1,9 +1,9 @@
 $ErrorActionPreference = "Stop"
 
 . { iwr -useb https://omnitruck.cinc.sh/install.ps1 } | iex
-install -project cinc -version 19
+install -project cinc-workstation -version 26
 
-$embeddedBinDir = "C:\cinc-project\cinc\embedded\bin"
+$embeddedBinDir = "C:\cinc-project\cinc-workstation\embedded\bin"
 
 if (!(Test-Path (Join-Path $embeddedBinDir "cinc-cli.bat"))) {
   $embeddedGemDir = & (Join-Path $embeddedBinDir "ruby.exe") -e "puts Gem.default_dir"
@@ -16,10 +16,9 @@ if (!(Test-Path (Join-Path $embeddedBinDir "cinc-cli.bat"))) {
     --source https://rubygems.cinc.sh `
     --source https://rubygems.org `
     --no-document
-  if ($LASTEXITCODE -ne 0) { throw "Could not install the Cinc Policyfile CLI." }
 }
 
-$wrapperDir = Join-Path $env:RUNNER_TEMP "cinc-cli-bin"
+$wrapperDir = Join-Path $env:RUNNER_TEMP "cinc-workstation-bin"
 New-Item -ItemType Directory -Force -Path $wrapperDir | Out-Null
 
 $wrapper = @'
@@ -31,19 +30,19 @@ set RUBYOPT=
 set RUBYLIB=
 set GEM_HOME=
 set GEM_PATH=
-if exist "C:\cinc-project\cinc\embedded\bin\cinc-cli.bat" (
-  "C:\cinc-project\cinc\embedded\bin\cinc-cli.bat" %*
+if exist "C:\cinc-project\cinc-workstation\embedded\bin\cinc-cli.bat" (
+  "C:\cinc-project\cinc-workstation\embedded\bin\cinc-cli.bat" %*
   exit /b %ERRORLEVEL%
 )
-if exist "C:\cinc-project\cinc\embedded\bin\chef-cli.bat" (
-  "C:\cinc-project\cinc\embedded\bin\chef-cli.bat" %*
+if exist "C:\cinc-project\cinc-workstation\embedded\bin\chef-cli.bat" (
+  "C:\cinc-project\cinc-workstation\embedded\bin\chef-cli.bat" %*
   exit /b %ERRORLEVEL%
 )
-if exist "C:\cinc-project\cinc\embedded\bin\chef.bat" (
-  "C:\cinc-project\cinc\embedded\bin\chef.bat" %*
+if exist "C:\cinc-project\cinc-workstation\embedded\bin\chef.bat" (
+  "C:\cinc-project\cinc-workstation\embedded\bin\chef.bat" %*
   exit /b %ERRORLEVEL%
 )
-echo Could not find a Cinc Policyfile CLI 1>&2
+echo Could not find a Cinc Workstation Policyfile CLI 1>&2
 exit /b 127
 '@
 
