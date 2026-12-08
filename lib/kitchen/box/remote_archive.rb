@@ -23,9 +23,10 @@ module Kitchen
         false
       end
 
-      def initialize(url, ca_file: nil)
+      def initialize(url, ca_file: nil, authorization: nil)
         @url = url
         @ca_file = ca_file
+        @authorization = authorization
       end
 
       def download(destination, bytes: nil, max_bytes: nil)
@@ -47,7 +48,7 @@ module Kitchen
         raise UserError, "Too many redirects while downloading remote box"
       rescue URI::Error, SocketError, SystemCallError, IOError, Timeout::Error, OpenSSL::SSL::SSLError,
              Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError, Net::ProtocolError => e
-        raise UserError, "Cannot download remote box (#{e.class})"
+        raise UserError, "Cannot download remote box (#{e.class})", cause: nil
       end
 
       private
@@ -72,7 +73,10 @@ module Kitchen
         http.open_timeout = 10
         http.read_timeout = 30
         http.max_retries = 0
-        http.request_get(uri.request_uri, "Accept-Encoding" => "identity") do |response|
+        headers = { "Accept-Encoding" => "identity" }
+        authorization = @authorization&.call(uri)
+        headers["Authorization"] = authorization if authorization
+        http.request_get(uri.request_uri, headers) do |response|
           if REDIRECTS.include?(response.code)
             return response["location"] || raise(UserError, "Remote box redirect has no location")
           end
