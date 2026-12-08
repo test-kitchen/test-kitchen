@@ -616,6 +616,45 @@ describe Kitchen::Box::Cache do
     _(File.read(@cache.fetch(@catalog, @entry, token))).must_equal "box"
   end
 
+  it "lists every matching cached identity and republishes an independent checked copy offline" do
+    path = @cache.prefetch(@catalog, @entry)
+    other = @entry.merge("provider" => "utm")
+    @cache.prefetch(@catalog, other)
+    digest = @entry.fetch("sha256")
+    kitchen = File.expand_path("../../bin/kitchen", __dir__)
+    env = { "KITCHEN_BOX_MANIFEST" => nil }
+    run = ->(*args) { Open3.capture3(env, RbConfig.ruby, kitchen, "box", *args, "--cache", @cache.root, "--json", chdir: @directory) }
+
+    output, error, status = run.call("cached")
+    assert status.success?, error
+    _(JSON.parse(output).map { |row| row.fetch("provider") }.sort).must_equal ["utm", @entry.fetch("provider")].sort
+
+    output, error, status = run.call("cached", "--provider", "utm")
+    assert status.success?, error
+    _(JSON.parse(output).map { |row| row.fetch("provider") }).must_equal ["utm"]
+
+    archive = File.join(@directory, "repackaged.box")
+    output, error, status = run.call("repackage", digest, archive)
+    assert status.success?, error
+    _(JSON.parse(output).fetch("path")).must_equal File.realpath(archive)
+    _(Digest::SHA256.file(archive).hexdigest).must_equal digest
+    _(File.stat(archive).mode & 0o777).must_equal 0o600 unless Gem.win_platform?
+    refute File.identical?(archive, path)
+    _, error, status = run.call("repackage", digest, archive)
+    refute status.success?
+    _(error).must_include "already exists"
+    _(Digest::SHA256.file(archive).hexdigest).must_equal digest
+
+    File.write(path, "bad")
+    corrupt = File.join(@directory, "corrupt.box")
+    _, error, status = run.call("repackage", digest, corrupt)
+    refute status.success?
+    _(error).must_include "SHA-256 mismatch"
+    refute File.exist?(corrupt)
+    refute File.exist?(File.join(@cache.root, "inside.box"))
+    assert_raises(Kitchen::UserError) { @cache.repackage(digest, File.join(@cache.root, "inside.box")) }
+  end
+
   it "preserves a cached archive when it is also beside the configured source manifest" do
     path = @cache.prefetch(@catalog, @entry)
     manifest = File.join(File.dirname(path), "source.json")
