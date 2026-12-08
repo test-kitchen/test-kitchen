@@ -1,0 +1,45 @@
+---
+name: Documentation
+
+"on":
+  pull_request:
+    paths:
+      - 'docs/**'
+      - '*.md'
+      - '.github/workflows/docs.yml'
+      - '.markdownlint-cli2.yaml'
+      - 'mise.toml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Lint Markdown
+        uses: DavidAnson/markdownlint-cli2-action@v25
+        with:
+          globs: |
+            *.md
+            !CHANGELOG.md
+      - uses: jdx/mise-action@v5
+      - name: Build the documentation site
+        run: mise run docs:build
+
+  docs-final:
+    if: ${{ always() }}
+    needs: docs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require documentation checks to pass
+        env:
+          DOCS_RESULT: ${{ needs.docs.result }}
+        run: test "$DOCS_RESULT" = success
