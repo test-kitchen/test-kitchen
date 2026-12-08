@@ -13,73 +13,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    outputs:
-      docs_only: ${{ steps.scope.outputs.docs_only }}
-    steps:
-      - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request'
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Detect documentation-only pull requests
-        id: scope
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        shell: bash
-        run: |
-          docs_only=false
-          if [[ "$EVENT_NAME" == pull_request ]]; then
-            # Include both paths in a rename so moving code into docs still runs full CI.
-            git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"
-            while IFS= read -r -d '' path; do
-              case "$path" in
-                docs/*.md) docs_only=true ;;
-                */*) docs_only=false; break ;;
-                *.md) docs_only=true ;;
-                *) docs_only=false; break ;;
-              esac
-            done < "$RUNNER_TEMP/changed-paths"
-          fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-
   lint:
-    needs: changes
     uses: ./.github/workflows/lint.yml
-    with:
-      docs-only: ${{ needs.changes.outputs.docs_only == 'true' }}
     secrets: inherit
 
   unit:
-    needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
     uses: ./.github/workflows/unit.yml
     secrets: inherit
 
   integration:
     uses: ./.github/workflows/integration.yml
-    needs: [changes, lint, unit]
-    if: needs.changes.outputs.docs_only != 'true'
+    needs: [lint, unit]
     secrets: inherit
 
   final:
     if: ${{ always() }}
-    needs: [changes, lint, unit, integration]
+    needs: [lint, unit, integration]
     runs-on: ubuntu-latest
     steps:
-      - name: Require the selected CI stages to pass
+      - name: Require each CI stage to pass
         env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           LINT_RESULT: ${{ needs.lint.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           INTEGRATION_RESULT: ${{ needs.integration.result }}
         run: |
           printf 'Lint: %s\nUnit: %s\nIntegration: %s\n' "$LINT_RESULT" "$UNIT_RESULT" "$INTEGRATION_RESULT"
-          test "$CHANGES_RESULT" = success && test "$LINT_RESULT" = success || exit 1
-          if [ "$DOCS_ONLY" = true ]; then
-            test "$UNIT_RESULT" = skipped && test "$INTEGRATION_RESULT" = skipped
-          else
-            test "$UNIT_RESULT" = success && test "$INTEGRATION_RESULT" = success
-          fi
+          test "$LINT_RESULT" = success &&
+            test "$UNIT_RESULT" = success &&
+            test "$INTEGRATION_RESULT" = success
