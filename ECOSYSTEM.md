@@ -28,6 +28,7 @@ Drivers create and manage test instances.
 | [kitchen-ec2](https://github.com/test-kitchen/kitchen-ec2) | Amazon EC2 |
 | [kitchen-google](https://github.com/test-kitchen/kitchen-google) | Google Compute Engine |
 | [kitchen-hyperv](https://github.com/test-kitchen/kitchen-hyperv) | Microsoft Hyper-V |
+| [kitchen-noderings](https://github.com/noderings/kitchen-noderings) | NodeRings |
 | [kitchen-openstack](https://github.com/test-kitchen/kitchen-openstack) | OpenStack |
 | [kitchen-rackspace](https://github.com/test-kitchen/kitchen-rackspace) | Rackspace Cloud |
 | [kitchen-vagrant](https://github.com/test-kitchen/kitchen-vagrant) | HashiCorp Vagrant |
