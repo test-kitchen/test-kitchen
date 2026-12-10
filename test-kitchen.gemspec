@@ -31,7 +31,7 @@ Gem::Specification.new do |gem|
   gem.add_dependency "mixlib-shellout",    ">= 1.2", "< 4.0"
   gem.add_dependency "net-http",           ">= 0.2", "< 1.0"
   gem.add_dependency "net-scp",            ">= 1.1", "< 5.0"
-  gem.add_dependency "net-ssh",            ">= 2.9", "< 8.3"
+  gem.add_dependency "net-ssh",            ">= 2.9", "< 8.4"
   gem.add_dependency "net-ssh-gateway",    ">= 1.2", "< 3.0" # pinning until we can confirm 3+ works
   gem.add_dependency "ostruct",            "~> 0.6"
   gem.add_dependency "ratatui_ruby",       "~> 1.5.2"
