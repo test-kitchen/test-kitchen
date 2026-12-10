@@ -18,6 +18,7 @@
 require_relative "../spec_helper"
 
 require "open3"
+require "stringio"
 require "tmpdir"
 require "yaml"
 require "kitchen"
@@ -80,6 +81,7 @@ describe Kitchen::Command::Diagnose do
       Kitchen::Driver.stubs(:for_plugin).returns(fake_driver)
       loader = Kitchen::Loader::YAML.new(project_config: filename, process_global: false)
       config = Kitchen::Config.new(loader:, kitchen_root: root)
+      config.stubs(:new_instance_logger).returns(Kitchen::Logger.new(stdout: StringIO.new))
       command = Kitchen::Command::Diagnose.new(
         ["all"], { all: true }, config:, loader:, shell: mock("shell")
       )
