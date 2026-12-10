@@ -88,7 +88,7 @@ packaging operation meets the same requirements.
 
 After publishing, a driver can implement `release_status(artifact_id)` to
 expose a read-only report through
-`kitchen release-status` and the TUI. Return a hash with symbol keys and these
+`kitchen publish status` and the TUI. Return a hash with symbol keys and these
 fields. Use lowercase strings for status and severity.
 
 | Field | Keys |

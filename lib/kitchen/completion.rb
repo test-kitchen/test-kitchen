@@ -7,7 +7,7 @@ module Kitchen
   # @api private
   module Completion
     SHELLS = %w{bash zsh fish}.freeze
-    INSTANCE_COMMANDS = %w{create converge setup verify destroy test build publish release-status list diagnose login logs doctor exec}.freeze
+    INSTANCE_COMMANDS = %w{create converge setup verify destroy test build publish list diagnose login logs doctor exec}.freeze
     INSTANCE_POSITION = "instances\0".freeze
 
     def self.script(shell)
@@ -35,7 +35,9 @@ module Kitchen
 
       output.binmode
       output.write(INSTANCE_POSITION)
-      candidates(prefix, after_options: preceding.include?("--")).each do |name|
+      names = candidates(prefix, after_options: preceding.include?("--"))
+      names << "status" if command == "publish" && preceding.empty? && "status".start_with?(prefix)
+      names.uniq.sort.each do |name|
         # Readline replaces the text after the last unquoted word break.
         name = name.delete_prefix(prefix.delete_suffix(current_word)) if shell == "bash" && prefix.end_with?(current_word)
         output.write(name, "\0")
@@ -46,6 +48,9 @@ module Kitchen
       command = "list" if command == "status"
       if command == "snapshot" && preceding.first == "export"
         command = "snapshot_export"
+        preceding = preceding.drop(1)
+      elsif command == "publish" && preceding.first == "status"
+        command = "release_status"
         preceding = preceding.drop(1)
       elsif !INSTANCE_COMMANDS.include?(command)
         return false
@@ -65,7 +70,8 @@ module Kitchen
       require_relative "selector_options"
 
       definitions = SelectorOptions.for(command.tr("-", "_").to_sym).to_h do |name, attributes|
-        [name, Thor::Option.new(name, attributes.dup)]
+        # A required option can still be supplied after the selector.
+        [name, Thor::Option.new(name, attributes.merge(required: false))]
       end
       options = Thor::Options.new(definitions)
       # A positional probe is left over by Thor. A pending option consumes it

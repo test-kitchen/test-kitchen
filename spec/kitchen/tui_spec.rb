@@ -68,7 +68,7 @@ describe Kitchen::TUI do
     @app.handle("a")
     assert_includes capture(72, 25), "[r] Published artifact and scan status"
 
-    @project.expects(:start).with("release-status", [instance.name], ["--artifact-id=ami-12345678", "--json"]).returns(true)
+    @project.expects(:start).with("publish status", [instance.name], ["--artifact-id=ami-12345678", "--json"]).returns(true)
     @app.handle("r")
     "ami-12345678".each_char { |char| @app.handle(char) }
     @app.handle("enter")
@@ -82,7 +82,7 @@ describe Kitchen::TUI do
         package_group: "dbus", affected_packages: ["dbus"], fix_available: true
       }],
     }
-    @project.stubs(:reap).returns(["release-status", stub(success?: true), JSON.generate(report)])
+    @project.stubs(:reap).returns(["publish status", stub(success?: true), JSON.generate(report)])
     @app.refresh
     assert_equal :release_status, @app.screen
     assert_equal report, @app.release_report
@@ -104,7 +104,7 @@ describe Kitchen::TUI do
         { id: "CVE-2026-1005", severity: "high", first_observed_at: "2026-12-10T02:00:00Z", package_group: "dbus" },
       ],
     }
-    @project.stubs(:reap).returns(["release-status", stub(success?: true), JSON.generate(report)])
+    @project.stubs(:reap).returns(["publish status", stub(success?: true), JSON.generate(report)])
     @app.refresh
     assert_includes capture(36, 18), "[s] Severity [m] Min score [d] Date"
 
@@ -150,7 +150,7 @@ describe Kitchen::TUI do
   it "reads the full release report from a subprocess apart from diagnostics" do
     output = "x" * 131_073
     command = 'warn "driver diagnostic"; print "x" * 131_073'
-    job = Kitchen::TUI::Project::Job.new("release-status", [], [RbConfig.ruby, "-e", command], Dir.pwd)
+    job = Kitchen::TUI::Project::Job.new("publish status", [], [RbConfig.ruby, "-e", command], Dir.pwd)
     result = Timeout.timeout(5) do
       loop do
         completed = job.poll

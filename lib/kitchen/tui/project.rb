@@ -194,7 +194,7 @@ module Kitchen
       def arguments(action, targets, options)
         return [action, *options, "--exact", "--", *targets] if action == "test"
 
-        [action, self.class.selector(targets), *options]
+        [*action.split, self.class.selector(targets), *options]
       end
 
       class Job
@@ -204,7 +204,7 @@ module Kitchen
           @action = action
           @targets = targets
           @output = Tempfile.new("kitchen-tui")
-          @errors = Tempfile.new("kitchen-tui-errors") if action == "release-status"
+          @errors = Tempfile.new("kitchen-tui-errors") if action == "publish status"
           @pid = Process.spawn(*argv, chdir: root, in: File::NULL, out: @output, err: @errors || %i{child out})
         rescue SystemCallError
           @output&.close!

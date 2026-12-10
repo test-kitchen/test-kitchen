@@ -72,13 +72,13 @@ module Kitchen
       if (result = project.reap)
         action, status, text = result
         @notice = "#{action.capitalize} #{status.success? ? "finished" : "failed (#{status.exitstatus || status.termsig})"}"
-        if %w{doctor list release-status}.include?(action)
-          @screen = action == "release-status" ? :release_status : :output
+        if ["doctor", "list", "publish status"].include?(action)
+          @screen = action == "publish status" ? :release_status : :output
           @offset = 0
           if action == "list"
             @output = probe_output(text)
             @probes[checking.targets.first] = @output.lines.first(2).map(&:strip).join(" · ") if status.success?
-          elsif action == "release-status"
+          elsif action == "publish status"
             @output = release_report_output(text, status)
           else
             @output = text
@@ -534,7 +534,7 @@ module Kitchen
     def start_release_status(artifact_id)
       return @notice = "Enter an artifact ID" if artifact_id.empty?
 
-      started = project.start("release-status", [focused_instance.name], ["--artifact-id=#{artifact_id}", "--json"])
+      started = project.start("publish status", [focused_instance.name], ["--artifact-id=#{artifact_id}", "--json"])
       @notice = started ? "Reading release status" : "A Kitchen action is running"
     end
 

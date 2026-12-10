@@ -27,14 +27,34 @@ automatically after a successful publication.
 
 ## Check the published artifact
 
-Keep the artifact ID from the driver and complete any driver-specific sharing
-steps. If the driver supports release reporting, use
-[`kitchen release-status`](/docs/commands/release-status) to check sharing and
-review any scan findings for that artifact:
+After `kitchen publish` or [`kitchen build`](/docs/commands/build), keep the
+artifact ID from the driver and complete any driver-specific sharing steps.
+If the driver supports release reporting, use `kitchen publish status` to check
+sharing and review existing scan findings:
 
 ```bash
-kitchen release-status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0
+kitchen publish status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0
 ```
 
-You can run this check after destroying the source instance. Run it again later
-to see updated scan results.
+The instance selector chooses the driver and its credentials. Supply the
+artifact ID from the current or an earlier release. This is a read-only check
+you can run after destroying the source instance.
+
+In `kitchen tui`, open **Actions** for an instance whose driver supports release
+reporting and press **r** to enter the same artifact ID.
+
+The CLI and TUI group findings by package and show the upgrade when the scanner
+reports a fix. Add `--json` to get the individual findings with their severity,
+numeric score, score source, and timestamps where the scanner provides them.
+
+In the TUI release report, use the filters to narrow the findings before Kitchen
+groups them by package:
+
+- **s** switches between all severities and High/Critical.
+- **m** sets an inclusive minimum score from 0 to 10. Findings with no score
+  are omitted while a minimum is set.
+- **d** includes findings first observed on or after the entered UTC date
+  (`YYYY-MM-DD`). Findings with no first-observed timestamp are omitted
+  while a date is set.
+- **x** resets all filters. You can clear the score or date individually by
+  submitting its prompt with an empty value.

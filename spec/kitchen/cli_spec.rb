@@ -52,7 +52,26 @@ module Kitchen
       end
     end
 
-    describe "release-status" do
+    it "keeps the publish selector path, including an escaped status selector" do
+      instance = stub(name: "status-ubuntu", cleanup!: nil)
+      Config.any_instance.stubs(:instances).returns(Collection.new([instance]))
+      instance.expects(:publish).twice
+      instance.expects(:release_status).never
+
+      capture_io { CLI.start(%w{publish status-ubuntu}) }
+      capture_io { CLI.start(%w{publish -- status}) }
+    end
+
+    describe "publish status" do
+      it "documents inspection under publish" do
+        publish_help, = capture_io { CLI.start(%w{publish --help}) }
+        status_help, = capture_io { CLI.start(%w{publish status --help}) }
+
+        assert_includes publish_help, "kitchen publish status --help"
+        assert_includes status_help, "publish status INSTANCE|REGEXP"
+        assert_includes status_help, "--artifact-id"
+      end
+
       let(:report) do
         {
           artifact: { id: "ami-0123456789abcdef0", type: "AMI", visibility: "private" },
@@ -70,7 +89,7 @@ module Kitchen
         Config.any_instance.stubs(:instances).returns(Collection.new([instance]))
         instance.expects(:release_status).with(report[:artifact][:id]).returns(report)
 
-        output, = capture_io { CLI.start(%w{release-status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0}) }
+        output, = capture_io { CLI.start(%w{publish status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0}) }
 
         assert_includes output, "Scan: completed 2026-12-10T11:34:44.598Z"
         assert_includes output, "Upgrade dbus to 1.2."
@@ -82,7 +101,7 @@ module Kitchen
         Config.any_instance.stubs(:instances).returns(Collection.new([instance]))
         instance.expects(:release_status).with(report[:artifact][:id]).returns(report)
 
-        output, = capture_io { CLI.start(%w{release-status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0 --json}) }
+        output, = capture_io { CLI.start(%w{publish status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0 --json}) }
 
         assert_equal report, JSON.parse(output, symbolize_names: true)
       end
@@ -94,7 +113,7 @@ module Kitchen
 
         capture_io do
           error = assert_raises(SystemExit) do
-            CLI.start(%w{release-status default --artifact-id=ami-0123456789abcdef0})
+            CLI.start(%w{publish status default --artifact-id=ami-0123456789abcdef0})
           end
           _(error.status).must_equal 1
         end
