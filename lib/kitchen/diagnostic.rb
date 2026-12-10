@@ -15,7 +15,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-require_relative "util"
+require_relative "redaction"
 require_relative "version"
 
 module Kitchen
@@ -24,6 +24,23 @@ module Kitchen
   #
   # @author Fletcher Nichol <fnichol@nichol.ca>
   class Diagnostic
+    ERROR_FIELDS = %w{exception message backtrace raw_file}.to_h { |key| [key, nil] }.freeze
+    ERROR_SCHEMA = { "error" => ERROR_FIELDS }.freeze
+    CONFIG_ENTRY_SCHEMA = { "filename" => nil, "raw_data" => ERROR_SCHEMA }.freeze
+    LOADER_SCHEMA = {
+      "process_erb" => nil, "process_local" => nil, "process_global" => nil,
+      "global_config" => CONFIG_ENTRY_SCHEMA, "project_config" => CONFIG_ENTRY_SCHEMA,
+      "local_config" => CONFIG_ENTRY_SCHEMA, "combined_config" => CONFIG_ENTRY_SCHEMA,
+      **ERROR_SCHEMA
+    }.freeze
+    INSTANCE_FIELDS = %w{platform state_file driver provisioner transport verifier lifecycle_hooks}.to_h { |key| [key, nil] }.freeze
+    PLUGIN_FIELDS = %w{class version api_version}.to_h { |key| [key, nil] }.freeze
+    PLUGINS_SCHEMA = %w{driver provisioner transport verifier}.to_h { |key| [key, { nil => PLUGIN_FIELDS }] }.merge(ERROR_SCHEMA).freeze
+    SCHEMA = {
+      "timestamp" => nil, "kitchen_version" => nil, "loader" => LOADER_SCHEMA,
+      "instances" => { nil => INSTANCE_FIELDS, **ERROR_SCHEMA }, "plugins" => PLUGINS_SCHEMA
+    }.freeze
+
     # Constructs a new Diagnostic object with an optional loader and optional
     # instances array.
     #
@@ -50,7 +67,7 @@ module Kitchen
       prepare_loader
       prepare_instances
 
-      Util.stringified_hash(result)
+      Redaction.current.structure(result, stringify_keys: true, schema: SCHEMA)
     end
 
     private

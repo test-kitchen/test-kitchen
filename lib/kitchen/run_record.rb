@@ -5,6 +5,8 @@ require "json" unless defined?(JSON)
 require "tempfile" unless defined?(Tempfile)
 require "time" unless Time.respond_to?(:iso8601)
 
+require_relative "redaction"
+
 module Kitchen
   # Identifies one invocation and optionally retains its structured events.
   class RunRecord
@@ -38,7 +40,7 @@ module Kitchen
         "command" => command.to_s,
         "selector" => selector.empty? ? "all" : selector.join("|"),
       }
-      write_json(id_file, @metadata) if id_file
+      write_json(id_file, diagnostic_metadata) if id_file
       retain_at(retained_at) if retained_at
     rescue SystemCallError => e
       raise Kitchen::UserError, "Could not initialise the Kitchen run record: #{e.message}"
@@ -64,16 +66,20 @@ module Kitchen
 
       File.open(File.join(@archive_root, ".lock"), File::WRONLY | File::CREAT, 0o600) do |lock|
         lock.flock(File::LOCK_EX)
-        summary = @metadata.merge("result" => result)
-        summary["error"] = exception.message.lines.first.to_s.strip if exception.is_a?(Kitchen::Error)
+        summary = diagnostic_metadata.merge("result" => result)
+        summary["error"] = Redaction.current.text(exception.message).lines.first.to_s.strip if exception.is_a?(Kitchen::Error)
         write_json(File.join(@directory, MANIFEST), summary)
         prune
       end
     rescue SystemCallError, IOError => e
-      warn "Could not retain the Kitchen run: #{e.message}"
+      warn Redaction.current.text("Could not retain the Kitchen run: #{e.message}")
     end
 
     private
+
+    def diagnostic_metadata
+      @metadata.merge("selector" => Redaction.current.text(@metadata.fetch("selector")))
+    end
 
     def write_json(path, data)
       absolute_path = File.expand_path(path)

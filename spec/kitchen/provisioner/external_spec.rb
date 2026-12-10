@@ -74,6 +74,7 @@ describe Kitchen::Provisioner::External do
   end
 
   after do
+    Kitchen::Redaction.reset
     ENV.delete("FAKE_EXTERNAL_PROVIDER_REQUEST_LOG")
     request_log.close!
   end
@@ -197,6 +198,20 @@ describe Kitchen::Provisioner::External do
     _(error.message).wont_include "super-secret-value"
     _(logged_output.string).must_include "******"
     _(error.message).must_include "******"
+  ensure
+    ENV.delete("TK_FAKE_SECRET")
+  end
+
+  it "redacts a provider's stderr and keeps its exit status and target" do
+    config[:command] = "#{RbConfig.ruby} #{Shellwords.escape(fixture_path)} secret_stderr"
+    config[:pass_env] = ["TK_FAKE_SECRET"]
+    ENV["TK_FAKE_SECRET"] = "fake-provider-env-value"
+
+    error = _ { provisioner.call(state) }.must_raise Kitchen::ActionFailed
+
+    _(error.message).must_include "exited with 17: failed to contact example.test using ****** API_TOKEN=******"
+    _(error.message).wont_include "fake-provider-env-value"
+    _(error.message).wont_include "provider.token"
   ensure
     ENV.delete("TK_FAKE_SECRET")
   end

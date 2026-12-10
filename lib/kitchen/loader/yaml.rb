@@ -20,6 +20,8 @@ require_relative "../util"
 require "psych" unless defined?(Psych)
 require "yaml" unless defined?(YAML)
 
+require_relative "../plugin"
+
 module Kitchen
   # Namespace for configuration loaders, which turn on-disk configuration
   # into the raw data hash Test Kitchen operates on.
@@ -96,6 +98,7 @@ module Kitchen
         result[:project_config] = diagnose_component(:yaml, config_file)
         result[:local_config] = diagnose_component(:local_yaml, local_config_file)
         result[:combined_config] = diagnose_component(:combined_hash)
+        redact_configurations(result)
         result
       end
 
@@ -205,11 +208,18 @@ module Kitchen
         tpl = ERB.new(string)
         tpl.filename = file
         tpl.result
-      rescue => e
-        raise UserError, "Error parsing ERB content in #{file} " \
-          "(#{e.class}: #{e.message}).\n" \
-          "Please run `kitchen diagnose --no-instances --loader' to help " \
-          "debug your issue."
+      rescue SyntaxError => e
+        raise SyntaxError, erb_error_message(e, file), e.backtrace, cause: nil
+      rescue ::StandardError => e
+        raise UserError.new(erb_error_message(e, file), nil), cause: nil
+      end
+
+      def erb_error_message(error, file)
+        line = error.backtrace_locations&.find { |frame| frame.path == file }&.lineno
+        line ||= error.message[/^#{Regexp.escape(file)}:(\d+):/, 1]
+        location = " at line #{line}" if line
+        "Error parsing ERB content in #{file}#{location} (#{error.class}: #{Redaction::OMITTED}).\n" \
+          "Please run `kitchen diagnose --no-instances --loader' to help debug your issue."
       end
 
       # Reads a file and returns its contents as a string.
@@ -300,6 +310,76 @@ module Kitchen
         { filename: file, raw_data: hash }
       end
 
+      PLUGIN_TYPES = %w{driver provisioner transport verifier}.freeze
+
+      def redact_configurations(result)
+        configs = result.values.grep(Hash).select { |entry| entry[:raw_data].is_a?(Hash) }
+        sections = configs.flat_map { |entry| config_sections(entry[:raw_data]) }
+        plugin_paths = PLUGIN_TYPES.to_h do |type|
+          names = sections.flat_map { |section| plugin_names(section, type) }
+          if sections.any? { |section| unnamed_plugin_config?(section, type) }
+            names.concat(Plugin.default_plugin_names(type))
+          end
+          [type, names.uniq.to_h { |name| [name, Plugin.sensitive_config_paths(type, name)] }]
+        end
+
+        configs.each do |entry|
+          data = entry[:raw_data]
+          next if data.key?(:error)
+
+          # Replace sections on the diagnostic copy, leaving loader data alone.
+          entry[:raw_data] = redact_config_section(data, plugin_paths)
+          data.each do |group, members|
+            next unless %w{platforms suites}.include?(group.to_s) && members.is_a?(Array)
+
+            entry[:raw_data][group] = members.map do |section|
+              section.is_a?(Hash) ? redact_config_section(section, plugin_paths) : section
+            end
+          end
+        end
+      end
+
+      def config_sections(data)
+        groups = data.select { |key, _| %w{platforms suites}.include?(key.to_s) }
+        [data, *groups.values.flat_map { |group| Array(group).grep(Hash) }]
+      end
+
+      def plugin_names(section, type)
+        section.filter_map do |key, config|
+          next unless key.to_s == type || (type == "driver" && key.to_s == "driver_plugin")
+
+          plugin_name(config)
+        end
+      end
+
+      def unnamed_plugin_config?(section, type)
+        section.any? do |key, config|
+          (key.to_s == type || (type == "driver" && key.to_s == "driver_config")) &&
+            config.is_a?(Hash) && !plugin_name(config)
+        end
+      end
+
+      def plugin_name(config)
+        name = config.is_a?(Hash) ? config.transform_keys(&:to_s)["name"] : config
+        name.to_s if name.is_a?(String) || name.is_a?(Symbol)
+      end
+
+      def redact_config_section(section, plugin_paths)
+        section.dup.tap do |copy|
+          section.each do |key, config|
+            type = key.to_s
+            type = "driver" if type == "driver_config"
+            next unless PLUGIN_TYPES.include?(type) && config.is_a?(Hash)
+
+            candidates = plugin_paths.fetch(type)
+            names = key.to_s == "driver_config" ? plugin_names(section, type) : [plugin_name(config)].compact
+            names = candidates.keys if names.empty?
+            paths = candidates.values_at(*names).compact.flatten.uniq
+            copy[key] = Redaction.current.structure(config, paths:) unless paths.empty?
+          end
+        end
+      end
+
       # Generates a Hash representing a failure, given an Exception object.
       #
       # @param e [Exception] an exception
@@ -314,7 +394,7 @@ module Kitchen
             backtrace: e.backtrace,
           },
         }
-        result[:error][:raw_file] = File.read(file) if file && File.exist?(file)
+        result[:error][:raw_file] = Redaction::OMITTED if file
         result
       end
 
@@ -397,10 +477,13 @@ module Kitchen
             "debug your issue."
         end
         result
-      rescue SyntaxError, Psych::SyntaxError, Psych::DisallowedClass
-        raise UserError, "Error parsing #{file_name} as YAML.\n" \
-          "Please run `kitchen diagnose --no-instances --loader' to help " \
-          "debug your issue."
+      rescue Psych::BadAlias => e
+        raise e.exception("Error parsing #{file_name} as YAML (#{Redaction::OMITTED})."), cause: nil
+      rescue Psych::SyntaxError, Psych::DisallowedClass => e
+        location = " at line #{e.line}, column #{e.column}" if e.is_a?(Psych::SyntaxError)
+        message = "Error parsing #{file_name} as YAML#{location}.\n" \
+          "Please run `kitchen diagnose --no-instances --loader' to help debug your issue."
+        raise UserError.new(message, nil), cause: nil
       end
     end
   end

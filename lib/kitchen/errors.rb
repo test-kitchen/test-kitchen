@@ -17,6 +17,8 @@
 
 require "English"
 
+require_relative "redaction"
+
 module Kitchen
   # All Kitchen errors and exceptions.
   #
@@ -111,6 +113,7 @@ module Kitchen
     # @param lines [Array<String>] Array of lines that needs to be printed
     def self.warn_on_stderr(lines)
       Array(lines).each do |line|
+        line = Redaction.current.text(line)
         line = Color.colorize(line, :blue) if Kitchen.tty?
         $stderr.puts(line)
       end
@@ -227,7 +230,8 @@ module Kitchen
   # @param lines [Array<String>] an array of strings to log
   # @api private
   def self.stderr_log(lines)
-    Array(lines).map { |line| ">>>>>> #{line}" }.each do |line|
+    Array(lines).each do |message|
+      line = ">>>>>> #{Redaction.current.text(message)}"
       line = Color.colorize(line, :red) if Kitchen.tty?
       $stderr.puts(line)
     end
@@ -248,14 +252,15 @@ module Kitchen
   # @see Kitchen.with_friendly_errors
   # @api private
   def self.handle_instance_failure(e)
-    stderr_log(e.message.split(/\s{2,}/))
+    message = Redaction.current.text(e.message)
+    stderr_log(message.split(/\s{2,}/))
     if e.is_a?(ManagedVMFailure)
       file_log(:error, e.message)
       return
     end
 
     stderr_log(Error.formatted_exception(e.original))
-    file_log(:error, e.message.split(/\s{2,}/).first)
+    file_log(:error, message.split(/\s{2,}/).first)
     debug_log(Error.formatted_trace(e))
   end
 

@@ -53,4 +53,20 @@ describe Kitchen::Command::Doctor do
   it "does not exit when no instance reports a problem" do
     doctor([healthy])
   end
+  it "keeps a failed check's exit status while redacting its diagnostic" do
+    console = StringIO.new
+    Kitchen.stubs(:logger).returns(Kitchen::Logger.new(stdout: console))
+    sick = stub(name: "sick")
+    sick.define_singleton_method(:doctor_action) do
+      Kitchen.logger.error("cannot reach host: authorization: bearer doctor.credential!/+==")
+      true
+    end
+
+    error = _ { doctor([sick]) }.must_raise SystemExit
+
+    _(error.status).must_equal 1
+    _(console.string).must_include "cannot reach host: authorization: bearer ******"
+    _(console.string).wont_include "doctor.credential"
+  end
+
 end

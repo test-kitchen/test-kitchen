@@ -338,7 +338,21 @@ module Kitchen
     D
     tasks["init"].options = Kitchen::Generator::Init.class_options
 
+    module RedactedShellErrors
+      def error(statement)
+        super(Redaction.current.text(statement))
+      end
+    end
+    private_constant :RedactedShellErrors
+
     class << self
+      def start(given_args = ARGV, config = {})
+        Redaction.reset
+        shell = config[:shell] || Thor::Base.shell.new
+        shell.extend(RedactedShellErrors)
+        super(given_args, config.merge(shell:))
+      end
+
       def interactive_terminal?
         $stdin.tty? && $stdout.tty? && ENV["TERM"] != "dumb"
       end

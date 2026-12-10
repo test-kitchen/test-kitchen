@@ -465,6 +465,18 @@ module Kitchen
         @plugin_version = version
       end
 
+      # Declare exact dot-separated paths relative to this plugin's configuration.
+      # Declarations also apply to subclasses.
+      def sensitive_config(*paths)
+        @sensitive_config_paths = [*@sensitive_config_paths, *paths.map(&:to_s)].uniq
+      end
+
+      # @return [Array<String>] the configuration paths this plugin protects
+      def sensitive_config_paths
+        inherited = superclass.respond_to?(:sensitive_config_paths) ? superclass.sensitive_config_paths : []
+        (inherited + Array(@sensitive_config_paths)).uniq
+      end
+
       # Returns a Hash of configuration and other useful diagnostic
       # information.
       #

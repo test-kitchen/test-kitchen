@@ -301,7 +301,9 @@ module Kitchen
         platform state_file driver provisioner transport verifier lifecycle_hooks
       }.each do |sym|
         obj = send(sym)
-        result[sym] = obj.respond_to?(:diagnose) ? obj.diagnose : :unknown
+        value = obj.respond_to?(:diagnose) ? obj.diagnose : :unknown
+        paths = obj.class.sensitive_config_paths if obj.class.respond_to?(:sensitive_config_paths)
+        result[sym] = paths && !paths.empty? && value.is_a?(Hash) ? Redaction.current.structure(value, paths:) : value
       end
       result
     end
