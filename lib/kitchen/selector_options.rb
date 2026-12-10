@@ -32,6 +32,7 @@ module Kitchen
         debug: { aliases: "-D", type: :boolean, default: false, desc: "Run the converge and verify with debugging enabled." },
       },
       publish: {},
+      release_status: { artifact_id: { required: true, desc: "Identifier of the published artifact" } },
       login: {},
       logs: {
         level: { desc: "Minimum log level to print (debug, info, warn, error, fatal)" },

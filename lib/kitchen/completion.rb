@@ -7,7 +7,7 @@ module Kitchen
   # @api private
   module Completion
     SHELLS = %w{bash zsh fish}.freeze
-    INSTANCE_COMMANDS = %w{create converge setup verify destroy test build publish list diagnose login logs doctor exec}.freeze
+    INSTANCE_COMMANDS = %w{create converge setup verify destroy test build publish release-status list diagnose login logs doctor exec}.freeze
     INSTANCE_POSITION = "instances\0".freeze
 
     def self.script(shell)
@@ -64,7 +64,7 @@ module Kitchen
       require "thor/core_ext/hash_with_indifferent_access" unless defined?(Thor::CoreExt::HashWithIndifferentAccess)
       require_relative "selector_options"
 
-      definitions = SelectorOptions.for(command.to_sym).to_h do |name, attributes|
+      definitions = SelectorOptions.for(command.tr("-", "_").to_sym).to_h do |name, attributes|
         [name, Thor::Option.new(name, attributes.dup)]
       end
       options = Thor::Options.new(definitions)

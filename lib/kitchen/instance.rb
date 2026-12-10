@@ -231,6 +231,18 @@ module Kitchen
       publish_verified(guest_state(:publish))
     end
 
+    def release_status_supported?
+      driver.respond_to?(:release_status)
+    end
+
+    def release_status(artifact_id)
+      unless release_status_supported?
+        raise UserError, "The #{driver.class} driver does not report release status"
+      end
+
+      driver.release_status(artifact_id)
+    end
+
     # Logs in to this instance by invoking a system command, provided by the
     # instance's transport. This could be an SSH command, telnet, or serial
     # console session.

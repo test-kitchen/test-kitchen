@@ -62,6 +62,25 @@ describe Kitchen::TUI do
     assert @project.start("test", targets, ["--no-log-overwrite"])
   end
 
+  it "opens the driver report from the instance actions menu" do
+    instance = complete_setup
+    instance.stubs(:release_status_supported?).returns(true)
+    @app.handle("a")
+    assert_includes capture(72, 25), "[r] Published artifact and scan status"
+
+    @project.expects(:start).with("release-status", [instance.name], ["--artifact-id=ami-12345678"]).returns(true)
+    @app.handle("r")
+    "ami-12345678".each_char { |char| @app.handle(char) }
+    @app.handle("enter")
+
+    @project.stubs(:reap).returns(["release-status", stub(success?: true), "Sharing: private, shared with organisation\nScan: completed\ndbus\n  Upgrade dbus"])
+    @app.refresh
+    assert_equal :release_status, @app.screen
+    assert_includes capture(55, 18), "Published artifact"
+    assert_includes capture(55, 18), "Scan: completed"
+    assert_includes capture(55, 18), "Upgrade dbus"
+  end
+
   it "shows a final cleanup failure in the brief and jumps to its event in full logs" do
     instance = complete_setup
     path = instance.structured_log_path

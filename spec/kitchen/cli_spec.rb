@@ -52,6 +52,31 @@ module Kitchen
       end
     end
 
+    describe "release-status" do
+      it "prints the selected driver's report for the exact artifact" do
+        instance = stub(name: "default-ubuntu-2404")
+        Config.any_instance.stubs(:instances).returns(Collection.new([instance]))
+        instance.expects(:release_status).with("ami-0123456789abcdef0").returns(["Scan: completed", "Upgrade dbus"])
+
+        output, = capture_io { CLI.start(%w{release-status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0}) }
+
+        _(output).must_equal "Scan: completed\nUpgrade dbus\n"
+      end
+
+      it "rejects ambiguous instance selectors before reading the report" do
+        instances = %w{default-ubuntu default-debian}.map { |name| stub(name:) }
+        Config.any_instance.stubs(:instances).returns(Collection.new(instances))
+        instances.each { |instance| instance.expects(:release_status).never }
+
+        capture_io do
+          error = assert_raises(SystemExit) do
+            CLI.start(%w{release-status default --artifact-id=ami-0123456789abcdef0})
+          end
+          _(error.status).must_equal 1
+        end
+      end
+    end
+
     describe "snapshot export" do
       it "invokes the existing driver export command" do
         instance = stub(name: "default-ubuntu-2404")

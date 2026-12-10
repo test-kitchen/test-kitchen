@@ -243,6 +243,8 @@ module Kitchen
                        when :plan then ["Run preview", plan_lines]
                        when :actions then ["Instance actions", action_lines]
                        when :config then ["Instance configuration", @app.configuration]
+                       when :release_status
+                         ["Published artifact", @app.output.to_s.lines.flat_map { |text| wrap(text.chomp, area.width - 1) }]
                        when :compare then ["Run comparison", @app.compare]
                        else ["Kitchen output", @app.output.to_s.lines.map(&:chomp)]
                        end
@@ -282,6 +284,7 @@ module Kitchen
         { "v" => "verify", "c" => "converge", "l" => "login", "d" => "doctor" }.each do |key, command|
           lines << "[#{key}] #{@app.project.command_preview(command, [instance.name])}"
         end
+        lines << "[r] Published artifact and scan status" if instance.release_status_supported?
         lines
       end
 

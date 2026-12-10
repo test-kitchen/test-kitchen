@@ -68,8 +68,8 @@ module Kitchen
       if (result = project.reap)
         action, status, text = result
         @notice = "#{action.capitalize} #{status.success? ? "finished" : "failed (#{status.exitstatus || status.termsig})"}"
-        if %w{doctor list}.include?(action)
-          @screen = :output
+        if %w{doctor list release-status}.include?(action)
+          @screen = action == "release-status" ? :release_status : :output
           @offset = 0
           if action == "list"
             @output = probe_output(text)
@@ -400,6 +400,8 @@ module Kitchen
         if prompt[:kind] == :filter
           @filter = prompt[:text]
           @cursor = 0
+        elsif prompt[:kind] == :"artifact id"
+          start_release_status(prompt[:text].strip)
         else
           @query = prompt[:text]
           find(1)
@@ -500,6 +502,8 @@ module Kitchen
         end
       when "d" then start_diagnostic("doctor")
       when "p" then start_diagnostic("list")
+      when "r"
+        @prompt = { kind: :"artifact id", text: +"" } if focused_instance.release_status_supported?
       end
     end
 
@@ -513,6 +517,13 @@ module Kitchen
       when "d" then start_diagnostic("doctor") if screen == :config
       when "v" then start_diagnostic("list") if screen == :config
       end
+    end
+
+    def start_release_status(artifact_id)
+      return @notice = "Enter an artifact ID" if artifact_id.empty?
+
+      started = project.start("release-status", [focused_instance.name], ["--artifact-id=#{artifact_id}"])
+      @notice = started ? "Reading release status" : "A Kitchen action is running"
     end
 
     def start_diagnostic(action)

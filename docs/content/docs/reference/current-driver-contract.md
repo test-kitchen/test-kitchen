@@ -84,6 +84,15 @@ to the state file. The build command destroys the source after the hook succeeds
 Drivers may share implementation between this hook and `package(state)` when the
 packaging operation meets the same requirements.
 
+### Release status
+
+Implement \`release_status(artifact_id)\` to expose a read-only report through
+\`kitchen release-status\` and the TUI. Return an array of plain-text lines.
+Use the configured account and credentials, report only the requested
+artifact, and distinguish an unavailable scan status from an absent scan.
+The method must not start scans, change permissions or require a live build
+instance.
+
 ## State
 
 Every driver action receives a mutable `state` hash:

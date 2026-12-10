@@ -210,6 +210,12 @@ module Kitchen
       perform("publish", "action", [target])
     end
 
+    desc "release-status INSTANCE|REGEXP", "Inspect a published artifact and its scan status"
+    selector_options :release_status
+    def release_status(target)
+      perform("release-status", "release_status", [target])
+    end
+
     desc "login INSTANCE|REGEXP", "Log in to one instance"
     selector_options :login
     # Opens an interactive login session on a single instance.
