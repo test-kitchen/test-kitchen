@@ -85,6 +85,9 @@ The five lifecycle subcommands — but not `kitchen test` — also accept `--fai
 - [`kitchen verify`](/docs/commands/verify) — run tests
 - [`kitchen destroy`](/docs/commands/destroy) — tear instances down
 - [`kitchen test`](/docs/commands/test) — run the full cycle
+- [`kitchen build`](/docs/commands/build) — run a clean test cycle, publish, then tear down the source
+- [`kitchen publish`](/docs/commands/publish) — publish from an existing verified instance
+- [`kitchen publish status`](/docs/commands/publish/#check-the-published-artifact) — read a published artifact's release details
 
 **Inspecting and debugging**
 

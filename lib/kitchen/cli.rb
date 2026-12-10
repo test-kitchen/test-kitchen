@@ -195,6 +195,40 @@ module Kitchen
       end
     end
 
+    desc "build INSTANCE|REGEXP|all",
+      "Recreate, verify, publish, and then destroy matching instances"
+    selector_options :build
+    def build(target)
+      update_config!
+      perform("build", "action", [target])
+    end
+
+    class PublishStatusCLI < Thor
+      def self.exit_on_failure?
+        true
+      end
+
+      desc "publish status INSTANCE|REGEXP", "Inspect a published artifact and its scan status"
+      CLI.selector_options(:release_status, self)
+      def status(target)
+        CLI.new([], options, shell:).inspect_published_artifact(target)
+      end
+    end
+
+    desc "publish INSTANCE|REGEXP|all", "Publish artifacts from verified instances"
+    long_desc "Publish artifacts from verified instances. Use kitchen publish status --help to inspect a published artifact."
+    selector_options :publish
+    def publish(target)
+      update_config!
+      perform("publish", "action", [target])
+    end
+
+    no_commands do
+      def inspect_published_artifact(target)
+        perform("publish status", "release_status", [target])
+      end
+    end
+
     desc "login INSTANCE|REGEXP", "Log in to one instance"
     selector_options :login
     # Opens an interactive login session on a single instance.
@@ -324,6 +358,23 @@ module Kitchen
       end
 
       private
+
+      def dispatch(command, args, options, config)
+        return super unless command.nil? && args.first == "publish"
+
+        # Keep publish's selector syntax and route the exact status subcommand.
+        case args[1]
+        when "status"
+          status_args = args.drop(1)
+          before_separator = status_args.take_while { |arg| arg != "--" }
+          status_args = %w{help status} if before_separator.intersect?(%w{-h --help})
+          PublishStatusCLI.start(status_args, config)
+        when "-h", "--help"
+          super(command, %w{help publish}, options, config)
+        else
+          super
+        end
+      end
 
       # Ensure that any failing commands exit non-zero.
       #

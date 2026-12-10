@@ -209,6 +209,40 @@ module Kitchen
       raise
     end
 
+    # Runs a clean test cycle, publishes the artifact, and removes the source
+    # instance after successful publication.
+    #
+    # @return [self] this instance, used to chain actions
+    def build
+      ensure_publish_supported!
+      test(:never)
+      state = guest_state(:publish)
+      source_session_id = state[:instance_session_id]
+      publish_verified(state)
+      transition_to(:destroy, expected_session_id: source_session_id)
+      self
+    end
+
+    # Publishes a driver artifact from a previously verified instance.
+    #
+    # @return the result of the driver's publish hook
+    def publish
+      ensure_publish_supported!
+      publish_verified(guest_state(:publish))
+    end
+
+    def release_status_supported?
+      driver.respond_to?(:release_status)
+    end
+
+    def release_status(artifact_id)
+      unless release_status_supported?
+        raise UserError, "The #{driver.class} driver does not report release status"
+      end
+
+      driver.release_status(artifact_id)
+    end
+
     # Logs in to this instance by invoking a system command, provided by the
     # instance's transport. This could be an SSH command, telnet, or serial
     # console session.
@@ -354,6 +388,23 @@ module Kitchen
 
     private
 
+    def ensure_publish_supported!
+      return if driver.respond_to?(:publish)
+
+      raise ActionFailed, "The #{driver.class} driver does not support publishing"
+    end
+
+    def publish_verified(state)
+      unless state[:last_action] == "verify" && state[:last_error].nil?
+        raise ActionFailed, "Run kitchen verify successfully before publishing"
+      end
+
+      banner "Publishing #{to_str}"
+      driver.publish(state)
+    rescue UserError => e
+      raise ActionFailed, e.message
+    end
+
     # @return [StateFile] a state file object that can be read from or written
     #   to
     # @api private
@@ -439,7 +490,7 @@ module Kitchen
     # @param desired [Symbol] a symbol representing the desired action state
     # @return [self] this instance, used to chain actions
     # @api private
-    def transition_to(desired)
+    def transition_to(desired, expected_session_id: nil)
       adapter = driver.managed_vm_adapter if driver.respond_to?(:managed_vm_adapter)
       supports_lock = driver.respond_to?(:with_instance_lifecycle)
       if adapter && (!supports_lock || driver.method(:with_instance_lifecycle).owner == Driver::Base)
@@ -449,6 +500,10 @@ module Kitchen
       lifecycle = proc do
         result = nil
         state = state_file.read
+        if expected_session_id && state[:instance_session_id] != expected_session_id
+          raise ActionFailed, "Instance changed during publication. Check its current state before cleanup"
+        end
+
         ManagedVMLifecycle.validate_owner!(state, adapter ? driver.class.name : nil)
         FSM.actions(state[:last_action], desired).each do |transition|
           @lifecycle_hooks.run_with_hooks(transition, state_file) do

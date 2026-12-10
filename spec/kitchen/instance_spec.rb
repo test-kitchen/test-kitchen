@@ -1084,6 +1084,75 @@ describe Kitchen::Instance do
       end
     end
 
+    describe "#build" do
+      it "replaces the prior instance and destroys the verified source after publishing" do
+        state_file.write(last_action: "verify")
+        lifecycle = sequence("build")
+        driver.expects(:destroy).in_sequence(lifecycle)
+        driver.expects(:create).in_sequence(lifecycle)
+        provisioner.expects(:call).in_sequence(lifecycle)
+        verifier.expects(:call).in_sequence(lifecycle)
+        driver.expects(:publish).with(has_entries(last_action: "verify")).in_sequence(lifecycle)
+        driver.expects(:destroy).in_sequence(lifecycle)
+
+        instance.build
+      end
+
+      it "keeps the verified source when publication fails" do
+        driver.expects(:destroy).once
+        driver.expects(:publish).raises(Kitchen::UserError, "publication failed")
+
+        _ { instance.build }.must_raise Kitchen::ActionFailed
+        _(state_file.read[:last_action]).must_equal "verify"
+      end
+
+      it "skips publishing and keeps the source when verification fails" do
+        driver.expects(:destroy).once
+        verifier.expects(:call).raises(Kitchen::ActionFailed, "verification failed")
+        driver.expects(:publish).never
+
+        _ { instance.build }.must_raise Kitchen::InstanceFailure
+        _(state_file.read[:last_action]).must_equal "setup"
+      end
+
+      it "rejects drivers with only legacy packaging before destroying anything" do
+        driver.expects(:package).never
+        driver.expects(:destroy).never
+
+        _ { instance.build }.must_raise Kitchen::ActionFailed
+      end
+
+      it "keeps a replacement instance created during publication" do
+        driver.expects(:destroy).once
+        replacement = { last_action: "create", instance_session_id: "replacement" }
+        state_store = state_file
+        driver.define_singleton_method(:publish) { |_state| state_store.write(replacement) }
+
+        error = _ { instance.build }.must_raise Kitchen::ActionFailed
+        _(error.message).must_include "Instance changed during publication"
+        _(state_file.read).must_equal replacement
+      end
+    end
+
+    describe "#publish" do
+      it "publishes a verified instance without changing its lifecycle state" do
+        state_file.write(last_action: "verify")
+        driver.expects(:publish).with({ last_action: "verify" }).returns("artifact")
+        driver.expects(:destroy).never
+
+        _(instance.publish).must_equal "artifact"
+        _(state_file.read).must_equal({ last_action: "verify" })
+      end
+
+      it "requires a successful verification, including after a failed reverify" do
+        state_file.write(last_action: "verify", last_error: "Kitchen::ActionFailed")
+        driver.expects(:publish).never
+
+        error = _ { instance.publish }.must_raise Kitchen::ActionFailed
+        _(error.message).must_include "Run kitchen verify successfully"
+      end
+    end
+
     describe "#remote_exec" do
       before { state_file.write(last_action: "create") }
 
