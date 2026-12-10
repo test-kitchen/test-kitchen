@@ -68,17 +68,44 @@ describe Kitchen::TUI do
     @app.handle("a")
     assert_includes capture(72, 25), "[r] Published artifact and scan status"
 
-    @project.expects(:start).with("release-status", [instance.name], ["--artifact-id=ami-12345678"]).returns(true)
+    @project.expects(:start).with("release-status", [instance.name], ["--artifact-id=ami-12345678", "--json"]).returns(true)
     @app.handle("r")
     "ami-12345678".each_char { |char| @app.handle(char) }
     @app.handle("enter")
 
-    @project.stubs(:reap).returns(["release-status", stub(success?: true), "Sharing: private, shared with organisation\nScan: completed\ndbus\n  Upgrade dbus"])
+    report = {
+      artifact: { id: "ami-12345678", type: "AMI", visibility: "private" },
+      scan: { status: "completed", completed_at: "2026-12-10T11:34:44.598Z" },
+      findings: [{
+        id: "CVE-2026-1234", severity: "high", score: 7.2, score_source: "example",
+        first_observed_at: "2026-12-10T11:28:33Z", updated_at: "2026-12-10T11:30:00Z",
+        package_group: "dbus", affected_packages: ["dbus"], fix_available: true
+      }],
+    }
+    @project.stubs(:reap).returns(["release-status", stub(success?: true), JSON.generate(report)])
     @app.refresh
     assert_equal :release_status, @app.screen
+    assert_equal report, @app.release_report
     assert_includes capture(55, 18), "Published artifact"
     assert_includes capture(55, 18), "Scan: completed"
     assert_includes capture(55, 18), "Upgrade dbus"
+  end
+
+  it "reads the full release report from a subprocess apart from diagnostics" do
+    output = "x" * 131_073
+    command = 'warn "driver diagnostic"; print "x" * 131_073'
+    job = Kitchen::TUI::Project::Job.new("release-status", [], [RbConfig.ruby, "-e", command], Dir.pwd)
+    result = Timeout.timeout(5) do
+      loop do
+        completed = job.poll
+        break completed if completed
+
+        sleep 0.01
+      end
+    end
+
+    assert result[1].success?
+    assert_equal output, result[2]
   end
 
   it "shows a final cleanup failure in the brief and jumps to its event in full logs" do

@@ -86,10 +86,22 @@ packaging operation meets the same requirements.
 
 ### Release status
 
-Implement \`release_status(artifact_id)\` to expose a read-only report through
-\`kitchen release-status\` and the TUI. Return an array of plain-text lines.
-Use the configured account and credentials, report only the requested
-artifact, and distinguish an unavailable scan status from an absent scan.
+Implement `release_status(artifact_id)` to expose a read-only report through
+`kitchen release-status` and the TUI. Return a hash with symbol keys and these
+fields. Use lowercase strings for status and severity.
+
+| Field | Keys |
+| --- | --- |
+| `artifact` | Required `id`. Optional `type`, `location`, `status`, `visibility`, `sharing_targets` (an empty array means owner only), and `sharing_error`. |
+| `scan` | Required `status` (`completed`, `in_progress`, `failed`, `not_scanned`, or `unknown`). Optional `provider`, `id`, `started_at`, `completed_at`, `findings_at` (when the reported findings were assessed), `reason`, `history_error`, `findings_status` (`available`, `pending`, or `unavailable`), and `findings_error`. |
+| `findings` | An array of finding hashes, empty for a completed scan with zero findings, or `nil` when findings are unavailable. Each finding has `severity` (`critical`, `high`, `medium`, `low`, `informational`, or `unknown`) and optionally `id`, `title`, numeric `score`, `score_source`, `first_observed_at`, `last_observed_at`, `updated_at`, `advisory_url`, `package_group`, `affected_packages`, `package_list_truncated`, boolean `fix_available`, and `fixed_version`. |
+
+Use UTC ISO 8601 strings for timestamps and retain provider precision. Omit
+unknown optional values or return `nil`. A score of `0.0` is a reported
+score. Return each finding individually so display code can filter by score,
+severity, or date before grouping by remediation.
+
+Use the configured account and credentials to read the requested artifact.
 The method must not start scans, change permissions or require a live build
 instance.
 

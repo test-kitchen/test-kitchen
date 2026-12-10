@@ -53,14 +53,38 @@ module Kitchen
     end
 
     describe "release-status" do
+      let(:report) do
+        {
+          artifact: { id: "ami-0123456789abcdef0", type: "AMI", visibility: "private" },
+          scan: { status: "completed", completed_at: "2026-12-10T11:34:44.598Z" },
+          findings: [{
+            id: "CVE-2026-1234", severity: "high", score: 6.6, score_source: "example",
+            first_observed_at: "2026-12-10T11:28:33.198Z", updated_at: "2026-12-10T11:30:00Z",
+            package_group: "dbus", affected_packages: ["dbus"], fixed_version: "1.2", fix_available: true
+          }],
+        }
+      end
+
       it "prints the selected driver's report for the exact artifact" do
         instance = stub(name: "default-ubuntu-2404")
         Config.any_instance.stubs(:instances).returns(Collection.new([instance]))
-        instance.expects(:release_status).with("ami-0123456789abcdef0").returns(["Scan: completed", "Upgrade dbus"])
+        instance.expects(:release_status).with(report[:artifact][:id]).returns(report)
 
         output, = capture_io { CLI.start(%w{release-status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0}) }
 
-        _(output).must_equal "Scan: completed\nUpgrade dbus\n"
+        assert_includes output, "Scan: completed 2026-12-10T11:34:44.598Z"
+        assert_includes output, "Upgrade dbus to 1.2."
+        assert_includes output, "HIGH CVE-2026-1234 (6.6)"
+      end
+
+      it "outputs the ungrouped release report as JSON" do
+        instance = stub(name: "default-ubuntu-2404")
+        Config.any_instance.stubs(:instances).returns(Collection.new([instance]))
+        instance.expects(:release_status).with(report[:artifact][:id]).returns(report)
+
+        output, = capture_io { CLI.start(%w{release-status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0 --json}) }
+
+        assert_equal report, JSON.parse(output, symbolize_names: true)
       end
 
       it "rejects ambiguous instance selectors before reading the report" do

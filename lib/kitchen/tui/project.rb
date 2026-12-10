@@ -204,9 +204,11 @@ module Kitchen
           @action = action
           @targets = targets
           @output = Tempfile.new("kitchen-tui")
-          @pid = Process.spawn(*argv, chdir: root, in: File::NULL, out: @output, err: %i{child out})
+          @errors = Tempfile.new("kitchen-tui-errors") if action == "release-status"
+          @pid = Process.spawn(*argv, chdir: root, in: File::NULL, out: @output, err: @errors || %i{child out})
         rescue SystemCallError
           @output&.close!
+          @errors&.close!
           raise
         end
 
@@ -215,10 +217,26 @@ module Kitchen
           return unless result
 
           status = result.last
-          @output.seek([@output.size - 131_072, 0].max)
-          [action, status, TUI.clean(@output.read)]
+          if @errors && status.success?
+            @output.rewind
+            return [action, status, @output.read]
+          end
+
+          text = output_tail(@output)
+          text += output_tail(@errors) if @errors
+          [action, status, TUI.clean(text)]
         ensure
-          @output.close! if result
+          if result
+            @output.close!
+            @errors&.close!
+          end
+        end
+
+        private
+
+        def output_tail(file)
+          file.seek([file.size - 131_072, 0].max)
+          file.read
         end
       end
     end

@@ -19,3 +19,7 @@ For an EC2 AMI, run the command after your sharing step to confirm its
 launch permissions and review existing scan findings. This is a read-only
 command. In `kitchen tui`, open **Actions** for an instance whose driver
 supports release status and press **r** to enter the same artifact ID.
+
+The CLI and TUI group findings by package and show the upgrade when the scanner
+reports a fix. Add `--json` to get the individual findings with their severity,
+numeric score, score source, and timestamps where the scanner provides them.
