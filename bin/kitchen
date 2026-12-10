@@ -14,7 +14,12 @@ end
 require "kitchen/cli"
 require "kitchen/errors"
 
-Kitchen.with_friendly_errors do
-  args = ARGV.empty? && Kitchen::CLI.interactive_terminal? ? ["tui"] : ARGV
-  Kitchen::CLI.start(args)
+begin
+  Kitchen.with_friendly_errors do
+    args = ARGV.empty? && Kitchen::CLI.interactive_terminal? ? ["tui"] : ARGV
+    Kitchen::CLI.start(args)
+  end
+rescue StandardError, ScriptError => error
+  $stderr.write(Kitchen::Redaction.current.text(error.full_message))
+  exit 1
 end

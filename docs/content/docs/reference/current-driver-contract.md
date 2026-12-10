@@ -73,6 +73,39 @@ Although some older code and examples mention driver `setup` and driver
 The instance `setup` action is empty, and verification is handled by the
 verifier.
 
+### Publishing
+
+Implement `publish(state)` to opt a driver in to `kitchen publish` and `kitchen build`.
+Kitchen passes the state of a successfully verified source. The hook must leave
+the source available, raise an error if publication fails, and return only once
+the artifact is ready. Kitchen does not write changes to the supplied state back
+to the state file. The build command destroys the source after the hook succeeds.
+
+Drivers may share implementation between this hook and `package(state)` when the
+packaging operation meets the same requirements.
+
+### Release status
+
+After publishing, a driver can implement `release_status(artifact_id)` to
+expose a read-only report through
+`kitchen publish status` and the TUI. Return a hash with symbol keys and these
+fields. Use lowercase strings for status and severity.
+
+| Field | Keys |
+| --- | --- |
+| `artifact` | Required `id`. Optional `type`, `location`, `status`, `visibility`, `sharing_targets` (an empty array means owner only), and `sharing_error`. |
+| `scan` | Required `status` (`completed`, `in_progress`, `failed`, `not_scanned`, or `unknown`). Optional `provider`, `id`, `started_at`, `completed_at`, `findings_at` (when the reported findings were assessed), `reason`, `history_error`, `findings_status` (`available`, `pending`, or `unavailable`), and `findings_error`. |
+| `findings` | An array of finding hashes, empty for a completed scan with zero findings, or `nil` when findings are unavailable. Each finding has `severity` (`critical`, `high`, `medium`, `low`, `informational`, or `unknown`) and optionally `id`, `title`, numeric `score`, `score_source`, `first_observed_at`, `last_observed_at`, `updated_at`, `advisory_url`, `package_group`, `affected_packages`, `package_list_truncated`, boolean `fix_available`, and `fixed_version`. |
+
+Use UTC ISO 8601 strings for timestamps and retain provider precision. Omit
+unknown optional values or return `nil`. A score of `0.0` is a reported
+score. Return each finding individually so display code can filter by score,
+severity, or date before grouping by remediation.
+
+Use the configured account and credentials to read the requested artifact.
+The method must not start scans, change permissions or require a live build
+instance.
+
 ## State
 
 Every driver action receives a mutable `state` hash:
@@ -194,3 +227,25 @@ Make cleanup safe to call again after interruption.
 Use `Kitchen::ActionFailed` for expected conditions and give the operator a
 plain explanation and a concrete check or fix. Kitchen adds the instance
 name and the command to retry.
+
+## Protect credentials in diagnostics
+
+Declare sensitive configuration paths on the plugin class. Paths are
+relative to the plugin's configuration and match whole fields, including
+fields in arrays of mappings.
+
+```ruby
+sensitive_config "credentials.signing_material"
+```
+
+Call `Kitchen.register_secret(value)` before a resolved credential can
+appear in a command, provider response, or error. Register each new value when
+a credential rotates. Kitchen masks subsequent occurrences in diagnostics for
+the current run. Keep delivering the original value to the provider or
+transport.
+
+Use the loader section of `kitchen diagnose --all` to see configured
+values and the instance section to see computed values. A driver can report a
+profile, endpoint, credential source, or safe fingerprint from its
+`diagnose` method. Streamed output is checked one record at a time.
+Existing logs and run history keep their original contents.

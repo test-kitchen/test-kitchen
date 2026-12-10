@@ -31,6 +31,11 @@ module Kitchen
         auto_init: { type: :boolean, default: false, desc: "Invoke init command if .kitchen.yml is missing" },
         debug: { aliases: "-D", type: :boolean, default: false, desc: "Run the converge and verify with debugging enabled." },
       },
+      publish: {},
+      release_status: {
+        artifact_id: { required: true, desc: "Identifier of the published artifact" },
+        json: { type: :boolean, desc: "Print the structured release report as JSON" },
+      },
       login: {},
       logs: {
         level: { desc: "Minimum log level to print (debug, info, warn, error, fatal)" },
@@ -56,6 +61,8 @@ module Kitchen
         options.merge(TEST_BASE_PATH, logging, RUN)
       when :test
         concurrency_options(command).merge(COMMANDS.fetch(command), TEST_BASE_PATH, logging, RUN)
+      when :build
+        TEST_BASE_PATH.merge(logging)
       when :diagnose
         COMMANDS.fetch(command).merge(logging, TEST_BASE_PATH)
       when :doctor

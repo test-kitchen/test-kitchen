@@ -111,9 +111,7 @@ module Kitchen
         def execute(command)
           return if command.nil?
 
-          string_to_mask = "[WinRM] #{self} (#{command})"
-          masked_string = Util.mask_values(string_to_mask, %w{password ssh_http_proxy_password})
-          logger.debug(masked_string)
+          logger.debug(Redaction.current.text("[WinRM] #{self} (#{command})"))
 
           exit_code, stderr = execute_with_exit_code(command)
 
@@ -509,9 +507,7 @@ module Kitchen
       # @api private
       def create_new_connection(options, &block)
         if @connection
-          string_to_mask = "[WinRM] shutting down previous connection #{@connection}"
-          masked_string = Util.mask_values(string_to_mask, %w{password ssh_http_proxy_password})
-          logger.debug(masked_string)
+          logger.debug(Redaction.current.text("[WinRM] shutting down previous connection #{@connection}"))
           @connection.close
         end
 
@@ -571,9 +567,7 @@ module Kitchen
       # @return [Winrm::Connection] a WinRM Connection instance
       # @api private
       def reuse_connection
-        string_to_mask = "[WinRM] reusing existing connection #{@connection}"
-        masked_string = Util.mask_values(string_to_mask, %w{password ssh_http_proxy_password})
-        logger.debug(masked_string)
+        logger.debug(Redaction.current.text("[WinRM] reusing existing connection #{@connection}"))
         yield @connection if block_given?
         @connection
       end

@@ -2,6 +2,7 @@
 
 require_relative "../spec_helper"
 require "json"
+require "shellwords"
 require "open3"
 require "rbconfig"
 require "tmpdir"
@@ -86,6 +87,40 @@ describe "Kitchen run reports" do
     assert status.success?, stderr
     assert_includes text, "Result: PASS"
     assert_includes text, second["run_id"]
+  end
+
+it "retains redacted provider diagnostics on a failed run" do
+    fixture = File.expand_path("../fixtures/external_provider/fake_provider.rb", __dir__)
+    provider = Shellwords.join([RbConfig.ruby, fixture, "secret_stderr"])
+    File.write(File.join(@project, "kitchen.yml"), <<~YAML)
+      driver: {name: dummy}
+      transport: {name: exec}
+      provisioner:
+        name: external
+        command: #{provider.to_json}
+        pass_env: [TK_FAKE_SECRET]
+      verifier: {name: dummy}
+      platforms: [{name: localhost}]
+      suites: [{name: default}]
+    YAML
+
+    stdout, stderr, status, metadata = capture_run("all", "--retain-runs",
+      action: "converge", env: { "TK_FAKE_SECRET" => "fake-retained-credential" })
+
+    assert_equal 20, status.exitstatus, stderr
+    archive = File.join(@log_root, "runs", metadata.fetch("run_id"))
+    retained = File.read(File.join(archive, "events.ndjson"))
+    manifest = JSON.parse(File.read(File.join(archive, "run.json")))
+    instance_log = File.read(File.join(@log_root, "default-localhost.log"))
+    events = retained.lines.map { |line| JSON.parse(line) }
+
+    [stdout, stderr, retained, instance_log, manifest.to_json].each do |output|
+      refute_includes output, "fake-retained-credential"
+      refute_includes output, "provider.token"
+    end
+    assert_equal "failed", manifest.fetch("result")
+    assert events.any? { |event| event["level"] == "error" && event["message"].include?("failed to contact example.test") }, instance_log
+    assert_includes instance_log, "failed to contact example.test"
   end
 
   it "keeps only the latest completed run and last failure when retention is enabled" do
