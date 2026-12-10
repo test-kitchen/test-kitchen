@@ -103,6 +103,83 @@ describe Kitchen::Logger do
     _(logger.progname).must_equal "MASTA"
   end
 
+  describe "diagnostic redaction" do
+    let(:console) { StringIO.new }
+    let(:text_log) { StringIO.new }
+    let(:json_log) { StringIO.new }
+    let(:logger) do
+      Kitchen::Logger.new(stdout: console, logdev: text_log, structured_logdev: json_log)
+    end
+
+    before { Kitchen::Redaction.reset }
+    after { Kitchen::Redaction.reset }
+
+    it "redacts complete credentials on the console and direct log devices" do
+      message = <<~MESSAGE.chomp
+        connecting DB_PASSWORD="a quoted \\"password\\" bearer inside-quoted-password" https://user:url%21secret@example.test/path
+        bearer token.with_+/=padding API_TOKEN=key.i!d/+== ready
+        PRIVATE_KEY=-----BEGIN OPENSSH PRIVATE KEY-----
+        example-private-material
+        -----END OPENSSH PRIVATE KEY-----
+        connection refused
+      MESSAGE
+      excerpts = ["a quoted", "inside-quoted-password", "url%21secret", "token.with_", "key.i!d", "example-private-material"]
+      expected = <<~MESSAGE.chomp
+        connecting DB_PASSWORD="******" https://user:******@example.test/path
+        bearer ****** API_TOKEN=****** ready
+        PRIVATE_KEY=******
+        connection refused
+      MESSAGE
+
+      logger.error(message)
+      logger.logdev.error(message)
+      logger.structured_logdev.error(message)
+
+      [console, text_log, json_log].each do |sink|
+        excerpts.each { |secret| _(sink.string).wont_include secret }
+      end
+      _(console.string).must_include ">>>>>> #{expected}"
+      _(text_log.string.scan(expected).size).must_equal 2
+      structured_events(json_log).each do |event|
+        _(event.fetch("message")).must_equal expected
+        _(event.fetch("level")).must_equal "error"
+      end
+    end
+
+    it "registers rotations for later messages and joins writes within the existing line" do
+      logger.level = ::Logger::DEBUG
+      logger.info("old credential long-panel remains in the earlier record")
+      Kitchen.register_secret("long-panel")
+      Kitchen.register_secret("panel-x")
+      Kitchen.register_secret("Q")
+      logger << "D      before long-pa"
+      logger << "nel-x Q/q after\n"
+
+      events = structured_events(json_log)
+      _(events.first.fetch("message")).must_include "long-panel"
+      _(events.last.values_at("level", "event_type", "message")).must_equal(
+        ["debug", "stream", "before ****** ******/q after"]
+      )
+      _(console.string).must_include "D      before ****** ******/q after\n"
+      _(text_log.string).must_include "D      before ****** ******/q after"
+      Kitchen::Redaction.reset
+      logger.info("later run long-panel")
+      _(structured_events(json_log).last.fetch("message")).must_equal "later run long-panel"
+    end
+
+    it "omits a message the policy cannot check while keeping framing and metadata" do
+      logger.with_metadata(instance: "default-test", action: "converge") do
+        logger.warn("password=hidden-credential \xFF")
+      end
+
+      _(console.string).must_equal "$$$$$$ #{Kitchen::Redaction::OMITTED}\n"
+      _(text_log.string).must_include Kitchen::Redaction::OMITTED
+      _(structured_events(json_log).first.values_at("level", "instance", "action", "message")).must_equal(
+        ["warn", "default-test", "converge", Kitchen::Redaction::OMITTED]
+      )
+    end
+  end
+
   describe "stdout-based logger" do
     let(:stdout) { StringIO.new }
 

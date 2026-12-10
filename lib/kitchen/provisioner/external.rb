@@ -45,12 +45,6 @@ module Kitchen
       INTERNAL_CONFIG_KEYS = %i{
         command provider pass_env kitchen_root test_base_path
       }.freeze
-      # Configuration keys whose values are redacted before configuration is
-      # logged or handed to a provider.
-      #
-      # @return [Array<String>] keys to redact
-      REDACTED_KEYS = %w{password ssh_http_proxy_password}.freeze
-
       kitchen_provisioner_api_version 2
 
       plugin_version Kitchen::VERSION
@@ -192,8 +186,10 @@ module Kitchen
       end
 
       def invoke(operation, request)
+        environment = provider_environment
+        Redaction.current.register(*environment.values)
         Open3.capture3(
-          provider_environment,
+          environment,
           *provider_command_parts,
           operation,
           stdin_data: JSON.generate(request)
@@ -430,12 +426,7 @@ module Kitchen
       end
 
       def redact(message)
-        redacted = Util.mask_values(message.to_s.dup, REDACTED_KEYS)
-        pass_env.each do |name|
-          value = ENV[name].to_s
-          redacted.gsub!(value, "******") unless value.empty?
-        end
-        redacted
+        Redaction.current.text(message)
       end
     end
   end

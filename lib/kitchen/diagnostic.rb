@@ -15,7 +15,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-require_relative "util"
+require_relative "redaction"
 require_relative "version"
 
 module Kitchen
@@ -50,7 +50,7 @@ module Kitchen
       prepare_loader
       prepare_instances
 
-      Util.stringified_hash(result)
+      Redaction.current.structure(result, stringify_keys: true)
     end
 
     private

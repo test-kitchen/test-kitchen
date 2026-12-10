@@ -20,6 +20,8 @@ require "json" unless defined?(JSON)
 require "logger" unless defined?(Logger)
 require "time" unless defined?(Time.zone_offset)
 
+require_relative "redaction"
+
 module Kitchen
   # Logging implementation for Kitchen. By default the console/stdout output
   # will be displayed differently than the file log output. Therefore, this
@@ -619,6 +621,22 @@ module Kitchen
 
       private
 
+      def format_message(severity, datetime, progname, message)
+        policy = Redaction.current
+        super(severity, datetime, progname && policy.text(progname), redact_message(message, policy))
+      end
+
+      def redact_message(message, policy)
+        case message
+        when String
+          prefix = "-----> " if message.start_with?("-----> ")
+          prefix ? prefix + policy.text(message.delete_prefix(prefix), allow_binary: true) : policy.text(message, allow_binary: true)
+        when Exception then policy.text("#{message.message} (#{message.class})\n#{Array(message.backtrace).join("\n")}")
+        when Hash then policy.structure(message).inspect
+        else policy.text(message.inspect)
+        end
+      end
+
       def line_buffer
         @line_buffer ||= begin
           formatter = StreamLineFormatter.new(self)
@@ -845,12 +863,16 @@ module Kitchen
 
       def write_event(severity, message, event_type)
         @mutex.synchronize do
-          event = @metadata_provider.call.merge(
+          policy = Redaction.current
+          metadata = @metadata_provider.call
+          event = policy.structure(metadata)
+          event[:kitchen_run_id] = metadata[:kitchen_run_id] if metadata.key?(:kitchen_run_id)
+          event.merge!(
             timestamp: Time.now.utc.iso8601(6),
             level: severity_name(severity),
             event_type:,
-            message: message.to_s,
-            progname:,
+            message: message.is_a?(Hash) ? policy.structure(message).to_s : policy.text(message),
+            progname: progname && policy.text(progname),
             sequence: next_sequence
           )
           event.compact!
@@ -867,6 +889,20 @@ module Kitchen
     # Internal class which reformats logging methods for display as console
     # output.
     class StdoutLogger < LogdevLogger
+      private
+
+      def redact_message(message, policy)
+        if message.is_a?(String)
+          prefix = message[0, StreamLineFormatter::PREFIX_WIDTH]
+          if StreamLineFormatter::PREFIXES.key?(prefix) || prefix == "?????? "
+            return prefix + policy.text(message.delete_prefix(prefix), allow_binary: true)
+          end
+        end
+        super
+      end
+
+      public
+
       # Log a debug message
       #
       # @param msg [String] a message

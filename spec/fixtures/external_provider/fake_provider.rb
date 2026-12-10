@@ -32,7 +32,7 @@ def read_request
 end
 
 def capabilities(protocol_version: "1.0")
-  supported_transports = if MODE == "all_transports"
+  supported_transports = if %w{all_transports secret_stderr}.include?(MODE)
                            %w{ssh winrm exec docker_exec custom}
                          else
                            %w{exec}
@@ -95,6 +95,10 @@ when "run"
     event(type: "log", level: "info", message: "started without finishing")
   when "non_zero"
     warn("provider process exploded")
+    exit 17
+  when "secret_stderr"
+    credential = ENV.fetch("TK_FAKE_SECRET")
+    warn("failed to contact example.test using #{credential} API_TOKEN=provider.token!/+==")
     exit 17
   when "noisy_stderr"
     warn("debug detail on stderr")

@@ -194,3 +194,25 @@ Make cleanup safe to call again after interruption.
 Use `Kitchen::ActionFailed` for expected conditions and give the operator a
 plain explanation and a concrete check or fix. Kitchen adds the instance
 name and the command to retry.
+
+## Protect credentials in diagnostics
+
+Declare sensitive configuration paths on the plugin class. Paths are
+relative to the plugin's configuration and match whole fields, including
+fields in arrays of mappings.
+
+```ruby
+sensitive_config "credentials.signing_material"
+```
+
+Call `Kitchen.register_secret(value)` before a resolved credential can
+appear in a command, provider response, or error. Register each new value when
+a credential rotates. Kitchen masks subsequent occurrences in diagnostics for
+the current run. Keep delivering the original value to the provider or
+transport.
+
+Use the loader section of `kitchen diagnose --all` to see configured
+values and the instance section to see computed values. A driver can report a
+profile, endpoint, credential source, or safe fingerprint from its
+`diagnose` method. Streamed output is checked one record at a time.
+Existing logs and run history keep their original contents.

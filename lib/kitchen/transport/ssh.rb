@@ -110,9 +110,7 @@ module Kitchen
       # (see Base#cleanup!)
       def cleanup!
         if @connection
-          string_to_mask = "[SSH] shutting down previous connection #{@connection}"
-          masked_string = Util.mask_values(string_to_mask, %w{password ssh_http_proxy_password})
-          logger.debug(masked_string)
+          logger.debug(Redaction.current.text("[SSH] shutting down previous connection #{@connection}"))
           @connection.close
           @connection = @connection_options = nil
         end
@@ -138,9 +136,7 @@ module Kitchen
         def close
           return if @session.nil?
 
-          string_to_mask = "[SSH] closing connection to #{self}"
-          masked_string = Util.mask_values(string_to_mask, %w{password ssh_http_proxy_password})
-          logger.debug(masked_string)
+          logger.debug(Redaction.current.text("[SSH] closing connection to #{self}"))
           session.close
         ensure
           @session = nil
@@ -150,9 +146,7 @@ module Kitchen
         def execute(command)
           return if command.nil?
 
-          string_to_mask = "[SSH] #{self} (#{command})"
-          masked_string = Util.mask_values(string_to_mask, %w{password ssh_http_proxy_password})
-          logger.debug(masked_string)
+          logger.debug(Redaction.current.text("[SSH] #{self} (#{command})"))
           exit_code = execute_with_exit_code(command)
 
           if exit_code != 0
@@ -382,9 +376,7 @@ module Kitchen
         def retry_connection(opts)
           log_msg = "[SSH] opening connection to #{self}"
           log_msg += " via #{ssh_gateway_username}@#{ssh_gateway}:#{ssh_gateway_port}" if ssh_gateway
-          masked_string = Util.mask_values(log_msg, %w{password ssh_http_proxy_password})
-
-          logger.debug(masked_string)
+          logger.debug(Redaction.current.text(log_msg))
           yield
         rescue *RESCUE_EXCEPTIONS_ON_ESTABLISH => e
           retries_left = opts[:retries] - 1
@@ -594,9 +586,7 @@ module Kitchen
       # @return [Ssh::Connection] an SSH Connection instance
       # @api private
       def reuse_connection
-        string_to_mask = "[SSH] reusing existing connection #{@connection}"
-        masked_string = Util.mask_values(string_to_mask, %w{password ssh_http_proxy_password})
-        logger.debug(masked_string)
+        logger.debug(Redaction.current.text("[SSH] reusing existing connection #{@connection}"))
         yield @connection if block_given?
         @connection
       end
