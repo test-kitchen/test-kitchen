@@ -85,6 +85,16 @@ module Kitchen
       end
     end
 
+    %i{build publish}.each do |command|
+      it "runs #{command} for the selected instance" do
+        instance = stub(name: "default-ubuntu", cleanup!: nil)
+        instance.expects(command)
+        cli.config.stubs(:instances).returns(stub(get: instance))
+
+        cli.public_send(command, "default-ubuntu")
+      end
+    end
+
     describe "#update_config!" do
       it "can preserve existing log files for read-only commands" do
         logger = stub(log_overwrite: false)

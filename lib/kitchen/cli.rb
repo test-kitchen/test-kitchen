@@ -195,6 +195,21 @@ module Kitchen
       end
     end
 
+    desc "build INSTANCE|REGEXP|all",
+      "Recreate, verify, publish, and then destroy matching instances"
+    selector_options :build
+    def build(target)
+      update_config!
+      perform("build", "action", [target])
+    end
+
+    desc "publish INSTANCE|REGEXP|all", "Publish artifacts from verified instances"
+    selector_options :publish
+    def publish(target)
+      update_config!
+      perform("publish", "action", [target])
+    end
+
     desc "login INSTANCE|REGEXP", "Log in to one instance"
     selector_options :login
     # Opens an interactive login session on a single instance.
