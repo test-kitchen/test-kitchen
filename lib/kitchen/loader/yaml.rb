@@ -314,9 +314,11 @@ module Kitchen
 
       def redact_configurations(result)
         configs = result.values.grep(Hash).select { |entry| entry[:raw_data].is_a?(Hash) }
+        sections = configs.flat_map { |entry| config_sections(entry[:raw_data]) }
         plugin_paths = PLUGIN_TYPES.to_h do |type|
-          names = configs.flat_map do |entry|
-            config_sections(entry[:raw_data]).filter_map { |section| plugin_name(section, type) }
+          names = sections.flat_map { |section| plugin_names(section, type) }
+          if sections.any? { |section| unnamed_plugin_config?(section, type) }
+            names.concat(Plugin.default_plugin_names(type))
           end
           [type, names.uniq.to_h { |name| [name, Plugin.sensitive_config_paths(type, name)] }]
         end
@@ -327,10 +329,10 @@ module Kitchen
 
           # Replace sections on the diagnostic copy, leaving loader data alone.
           entry[:raw_data] = redact_config_section(data, plugin_paths)
-          %w{platforms suites}.each do |group|
-            next unless data[group].is_a?(Array)
+          data.each do |group, members|
+            next unless %w{platforms suites}.include?(group.to_s) && members.is_a?(Array)
 
-            entry[:raw_data][group] = data[group].map do |section|
+            entry[:raw_data][group] = members.map do |section|
               section.is_a?(Hash) ? redact_config_section(section, plugin_paths) : section
             end
           end
@@ -338,25 +340,41 @@ module Kitchen
       end
 
       def config_sections(data)
-        [data, *Array(data["platforms"]).grep(Hash), *Array(data["suites"]).grep(Hash)]
+        groups = data.select { |key, _| %w{platforms suites}.include?(key.to_s) }
+        [data, *groups.values.flat_map { |group| Array(group).grep(Hash) }]
       end
 
-      def plugin_name(section, type)
-        name = section[type]
-        name = name["name"] if name.is_a?(Hash)
-        name ||= section["driver_plugin"] if type == "driver"
+      def plugin_names(section, type)
+        section.filter_map do |key, config|
+          next unless key.to_s == type || (type == "driver" && key.to_s == "driver_plugin")
+
+          plugin_name(config)
+        end
+      end
+
+      def unnamed_plugin_config?(section, type)
+        section.any? do |key, config|
+          (key.to_s == type || (type == "driver" && key.to_s == "driver_config")) &&
+            config.is_a?(Hash) && !plugin_name(config)
+        end
+      end
+
+      def plugin_name(config)
+        name = config.is_a?(Hash) ? config.transform_keys(&:to_s)["name"] : config
         name.to_s if name.is_a?(String) || name.is_a?(Symbol)
       end
 
       def redact_config_section(section, plugin_paths)
         section.dup.tap do |copy|
           section.each do |key, config|
-            type = key == "driver_config" ? "driver" : key
+            type = key.to_s
+            type = "driver" if type == "driver_config"
             next unless PLUGIN_TYPES.include?(type) && config.is_a?(Hash)
 
             candidates = plugin_paths.fetch(type)
-            name = plugin_name(section, type)
-            paths = name ? candidates.fetch(name, []) : candidates.values.flatten.uniq
+            names = key.to_s == "driver_config" ? plugin_names(section, type) : [plugin_name(config)].compact
+            names = candidates.keys if names.empty?
+            paths = candidates.values_at(*names).compact.flatten.uniq
             copy[key] = Redaction.current.structure(config, paths:) unless paths.empty?
           end
         end
@@ -459,7 +477,9 @@ module Kitchen
             "debug your issue."
         end
         result
-      rescue Psych::SyntaxError, Psych::DisallowedClass, Psych::BadAlias => e
+      rescue Psych::BadAlias => e
+        raise e.exception("Error parsing #{file_name} as YAML (#{Redaction::OMITTED})."), cause: nil
+      rescue Psych::SyntaxError, Psych::DisallowedClass => e
         location = " at line #{e.line}, column #{e.column}" if e.is_a?(Psych::SyntaxError)
         message = "Error parsing #{file_name} as YAML#{location}.\n" \
           "Please run `kitchen diagnose --no-instances --loader' to help debug your issue."

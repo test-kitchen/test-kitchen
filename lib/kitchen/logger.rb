@@ -599,6 +599,9 @@ module Kitchen
     # Internal class which adds a #banner method call that displays the
     # message with a callout arrow.
     class LogdevLogger < ::Logger
+      PrefixedMessage = Struct.new(:prefix, :payload)
+      private_constant :PrefixedMessage
+
       alias super_info info
 
       # Dump one or more messages to info.
@@ -613,9 +616,9 @@ module Kitchen
       # @param msg [String] a message
       def banner(msg = nil, &block)
         if block
-          super_info(nil) { "-----> #{block.call}" }
+          super_info(nil) { PrefixedMessage.new("-----> ", block.call) }
         else
-          super_info("-----> #{msg}")
+          super_info(PrefixedMessage.new("-----> ", msg))
         end
       end
 
@@ -628,11 +631,11 @@ module Kitchen
 
       def redact_message(message, policy)
         case message
-        when String
-          prefix = "-----> " if message.start_with?("-----> ")
-          prefix ? prefix + policy.text(message.delete_prefix(prefix), allow_binary: true) : policy.text(message, allow_binary: true)
+        when PrefixedMessage
+          message.prefix + policy.log_message(message.payload, allow_binary: true)
+        when String then policy.text(message, allow_binary: true)
         when Exception then policy.text("#{message.message} (#{message.class})\n#{Array(message.backtrace).join("\n")}")
-        when Hash then policy.structure(message).inspect
+        when Hash, Array then policy.log_message(message)
         else policy.text(message.inspect)
         end
       end
@@ -665,6 +668,8 @@ module Kitchen
         FATAL => "fatal",
         UNKNOWN => "unknown",
       }.freeze
+
+      METADATA_SCHEMA = %w{kitchen_run_id instance suite platform action action_id instance_session_id test_outcome}.to_h { |key| [key, nil] }.freeze
 
       attr_accessor :level
       attr_accessor :progname
@@ -865,13 +870,13 @@ module Kitchen
         @mutex.synchronize do
           policy = Redaction.current
           metadata = @metadata_provider.call
-          event = policy.structure(metadata)
+          event = policy.structure(metadata, schema: METADATA_SCHEMA)
           event[:kitchen_run_id] = metadata[:kitchen_run_id] if metadata.key?(:kitchen_run_id)
           event.merge!(
             timestamp: Time.now.utc.iso8601(6),
             level: severity_name(severity),
             event_type:,
-            message: message.is_a?(Hash) ? policy.structure(message).to_s : policy.text(message),
+            message: policy.log_message(message),
             progname: progname && policy.text(progname),
             sequence: next_sequence
           )
@@ -889,28 +894,14 @@ module Kitchen
     # Internal class which reformats logging methods for display as console
     # output.
     class StdoutLogger < LogdevLogger
-      private
-
-      def redact_message(message, policy)
-        if message.is_a?(String)
-          prefix = message[0, StreamLineFormatter::PREFIX_WIDTH]
-          if StreamLineFormatter::PREFIXES.key?(prefix) || prefix == "?????? "
-            return prefix + policy.text(message.delete_prefix(prefix), allow_binary: true)
-          end
-        end
-        super
-      end
-
-      public
-
       # Log a debug message
       #
       # @param msg [String] a message
       def debug(msg = nil, &block)
         if block
-          super(nil) { "D      #{block.call}" }
+          super(nil) { PrefixedMessage.new("D      ", block.call) }
         else
-          super("D      #{msg}")
+          super(PrefixedMessage.new("D      ", msg))
         end
       end
 
@@ -919,9 +910,9 @@ module Kitchen
       # @param msg [String] a message
       def info(msg = nil, &block)
         if block
-          super(nil) { "       #{block.call}" }
+          super(nil) { PrefixedMessage.new("       ", block.call) }
         else
-          super("       #{msg}")
+          super(PrefixedMessage.new("       ", msg))
         end
       end
 
@@ -930,9 +921,9 @@ module Kitchen
       # @param msg [String] a message
       def warn(msg = nil, &block)
         if block
-          super(nil) { "$$$$$$ #{block.call}" }
+          super(nil) { PrefixedMessage.new("$$$$$$ ", block.call) }
         else
-          super("$$$$$$ #{msg}")
+          super(PrefixedMessage.new("$$$$$$ ", msg))
         end
       end
 
@@ -941,9 +932,9 @@ module Kitchen
       # @param msg [String] a message
       def error(msg = nil, &block)
         if block
-          super(nil) { ">>>>>> #{block.call}" }
+          super(nil) { PrefixedMessage.new(">>>>>> ", block.call) }
         else
-          super(">>>>>> #{msg}")
+          super(PrefixedMessage.new(">>>>>> ", msg))
         end
       end
 
@@ -952,9 +943,9 @@ module Kitchen
       # @param msg [String] a message
       def fatal(msg = nil, &block)
         if block
-          super(nil) { "!!!!!! #{block.call}" }
+          super(nil) { PrefixedMessage.new("!!!!!! ", block.call) }
         else
-          super("!!!!!! #{msg}")
+          super(PrefixedMessage.new("!!!!!! ", msg))
         end
       end
 
@@ -963,9 +954,9 @@ module Kitchen
       # @param msg [String] a message
       def unknown(msg = nil, &block)
         if block
-          super(nil) { "?????? #{block.call}" }
+          super(nil) { PrefixedMessage.new("?????? ", block.call) }
         else
-          super("?????? #{msg}")
+          super(PrefixedMessage.new("?????? ", msg))
         end
       end
     end

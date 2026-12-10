@@ -59,6 +59,13 @@ module Kitchen
       raise ClientError, "Could not load the '#{plugin}' #{type_name} from the load path." + error_message
     end
 
+    # Return the plugin names that an unnamed section can resolve to.
+    def self.default_plugin_names(type)
+      require_relative type
+      default = Kitchen.const_get(Util.camel_case(type)).const_get(:DEFAULT_PLUGIN)
+      type == "transport" ? [default, Transport::DEFAULT_WINDOWS_PLUGIN] : [default]
+    end
+
     # Look up declarations without constructing a plugin or evaluating its
     # defaults. Dependency verification still runs on the first real load.
     def self.sensitive_config_paths(type, plugin)

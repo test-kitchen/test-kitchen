@@ -146,6 +146,42 @@ describe Kitchen::Logger do
       end
     end
 
+    it "filters structured arguments and blocks before formatting console messages" do
+      logger.info({ authorization: "fake-argument-credential", target: "example.test" })
+      logger.warn { { authorization: "fake-block-credential", target: "example.test" } }
+      logger.logdev.banner { { authorization: "fake-banner-credential", target: "example.test" } }
+      logger.info([{ authorization: "fake-array-credential" }])
+
+      _(console.string).must_include "example.test"
+      _(text_log.string).must_include "-----> "
+      [console, text_log, json_log].each do |sink|
+        _(sink.string).must_include "******"
+        _(sink.string).wont_match(/fake-(?:argument|block|banner|array)-credential/)
+      end
+      _(structured_events(json_log).map { |event| event.fetch("level") }).must_equal %w{info warn info}
+    end
+
+    it "filters registered mapping keys without overwriting safe entries" do
+      Kitchen.register_secret("fake-dynamic-key")
+      Kitchen.register_secret("another-dynamic-key")
+      logger.with_metadata(action: "converge", "fake-dynamic-key" => "diagnostic context") do
+        logger.error(
+          "fake-dynamic-key" => "first entry", "another-dynamic-key" => "second entry",
+          "******" => "existing entry"
+        )
+      end
+
+      [console, text_log, json_log].each do |sink|
+        _(sink.string).wont_match(/(?:fake|another)-dynamic-key/)
+        _(sink.string).must_include "first entry"
+        _(sink.string).must_include "second entry"
+        _(sink.string).must_include "existing entry"
+      end
+      event = structured_events(json_log).first
+      _(event.fetch("action")).must_equal "converge"
+      _(event.fetch("******")).must_equal "diagnostic context"
+    end
+
     it "registers rotations for later messages and joins writes within the existing line" do
       logger.level = ::Logger::DEBUG
       logger.info("old credential long-panel remains in the earlier record")

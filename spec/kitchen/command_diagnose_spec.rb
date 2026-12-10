@@ -17,6 +17,7 @@
 
 require_relative "../spec_helper"
 
+require "open3"
 require "tmpdir"
 require "yaml"
 require "kitchen"
@@ -47,6 +48,7 @@ describe Kitchen::Command::Diagnose do
     _(error["message"]).must_equal "bad config"
     _(error["backtrace"]).must_be_kind_of Array
   end
+
   it "filters configured and computed values by exact plugin paths" do
     Dir.mktmpdir do |root|
       filename = File.join(root, "kitchen.yml")
@@ -104,6 +106,114 @@ describe Kitchen::Command::Diagnose do
     end
   end
 
+  it "filters declared paths under symbol keys without editing the loaded configuration" do
+    Dir.mktmpdir do |root|
+      filename = File.join(root, "kitchen.yml")
+      File.write(filename, <<~YAML)
+        :driver:
+          :name: dummy
+          credentials:
+            opaque: fake-root-credential
+          opaque: safe-sibling
+        :suites:
+          - name: default
+            :driver:
+              credentials:
+                opaque: fake-suite-credential
+      YAML
+      Kitchen::Driver::Dummy.stubs(:sensitive_config_paths).returns(["credentials.opaque"])
+      loader = Kitchen::Loader::YAML.new(project_config: filename, process_global: false)
+      command = Kitchen::Command::Diagnose.new([], { loader: true }, loader:, shell: mock("shell"))
+
+      stdout, = capture_io { command.call }
+      configured = YAML.safe_load(stdout).dig("loader", "project_config", "raw_data")
+
+      _(configured.dig("driver", "credentials", "opaque")).must_equal "******"
+      _(configured.dig("suites", 0, "driver", "credentials", "opaque")).must_equal "******"
+      _(configured.dig("driver", "opaque")).must_equal "safe-sibling"
+      _(loader.read.dig(:driver, :credentials, :opaque)).must_equal "fake-root-credential"
+      _(stdout).wont_match(/fake-(?:root|suite)-credential/)
+    end
+  end
+
+  it "filters declarations for the default plugin in an unnamed section" do
+    Dir.mktmpdir do |root|
+      filename = File.join(root, "kitchen.yml")
+      File.write(filename, "driver: { credentials: { opaque: fake-default-credential } }\n")
+      Kitchen::Driver::Dummy.stubs(:sensitive_config_paths).returns(["credentials.opaque"])
+      loader = Kitchen::Loader::YAML.new(project_config: filename, process_global: false)
+      command = Kitchen::Command::Diagnose.new([], { loader: true }, loader:, shell: mock("shell"))
+
+      stdout, = capture_io { command.call }
+      parsed = YAML.safe_load(stdout)
+      %w{project_config combined_config}.each do |section|
+        _(parsed.dig("loader", section, "raw_data", "driver", "credentials", "opaque")).must_equal "******"
+      end
+      _(stdout).wont_include "fake-default-credential"
+    end
+  end
+
+  it "keeps the diagnose schema when a short value appears in its field names" do
+    Kitchen.register_secret("d")
+    loader = stub(diagnose: { project_config: { raw_data: { profile: "qa" } }, combined_config: {} })
+    instance = stub(name: "target", diagnose: { driver: { profile: "qa" } })
+    config = stub(instances: [instance])
+    command = Kitchen::Command::Diagnose.new(
+      ["all"], { loader: true, instances: true }, config:, loader:, shell: mock("shell")
+    )
+
+    stdout, = capture_io { command.call }
+    parsed = YAML.safe_load(stdout)
+
+    _(parsed.dig("loader", "project_config", "raw_data", "profile")).must_equal "qa"
+    _(parsed.fetch("loader").fetch("combined_config")).must_equal({})
+    _(parsed.dig("instances", "target", "driver", "profile")).must_equal "qa"
+  ensure
+    Kitchen::Redaction.reset
+  end
+
+  it "filters registered instance names used as keys in diagnose YAML" do
+    Kitchen.register_secret("fake-dynamic-instance")
+    instance = stub(name: "fake-dynamic-instance", diagnose: { platform: "example.test" })
+    config = stub(instances: [instance])
+    command = Kitchen::Command::Diagnose.new(
+      ["all"], { instances: true }, config:, shell: mock("shell")
+    )
+
+    stdout, = capture_io { command.call }
+
+    _(stdout).wont_include "fake-dynamic-instance"
+    _(YAML.safe_load(stdout).dig("instances", "******", "platform")).must_equal "example.test"
+  ensure
+    Kitchen::Redaction.reset
+  end
+
+  it "preserves the command exit status for an undefined YAML alias" do
+    Dir.mktmpdir do |root|
+      filename = File.join(root, "kitchen.yml")
+      File.write(filename, "driver: *fake-secret-alias\n")
+      env = {
+        "KITCHEN_YAML" => filename,
+        "KITCHEN_LOCAL_YAML" => File.join(root, "absent-local.yml"),
+        "KITCHEN_GLOBAL_YAML" => File.join(root, "absent-global.yml"),
+      }
+      bin = File.expand_path("../../bin/kitchen", __dir__)
+      _, stderr, status = Open3.capture3(env, Gem.ruby, *cli_coverage_arguments, bin, "list", chdir: root)
+
+      _(status.exitstatus).must_equal 1
+      _(stderr).must_include filename
+      _(stderr).wont_include "fake-secret-alias"
+
+      stdout, _, status = Open3.capture3(env, Gem.ruby, *cli_coverage_arguments, bin,
+        "diagnose", "--loader", "--no-instances", chdir: root)
+
+      _(status.exitstatus).must_equal 0
+      error = YAML.safe_load(stdout).dig("loader", "project_config", "raw_data", "error")
+      _(error.fetch("raw_file")).must_equal Kitchen::Redaction::OMITTED
+      _(stdout).wont_include "fake-secret-alias"
+    end
+  end
+
   it "preserves the configuration filename and parse location without dumping the source" do
     Dir.mktmpdir do |root|
       filename = File.join(root, "kitchen.yml")
@@ -129,5 +239,4 @@ describe Kitchen::Command::Diagnose do
       _(error.cause).must_be_nil
     end
   end
-
 end

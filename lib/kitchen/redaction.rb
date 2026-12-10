@@ -89,7 +89,9 @@ module Kitchen
 
     # Produce an independently filtered copy of a diagnostic hash. Relative
     # paths supplied by plugins are exact and arrays don't add path segments.
-    def structure(hash, paths: [], stringify_keys: false)
+    # Schema maps identify fixed keys at each level. A nil key supplies the
+    # child schema for entries with dynamic names.
+    def structure(hash, paths: [], stringify_keys: false, schema: nil)
       filtered = if paths.empty?
                    BASE_FILTER.filter(hash)
                  else
@@ -97,9 +99,17 @@ module Kitchen
                    filter = ActiveSupport::ParameterFilter.new([SENSITIVE_KEY, *rules], mask: MASK)
                    filter.filter("config" => hash).fetch("config")
                  end
-      filter_values(filtered, stringify_keys:)
+      filter_values(filtered, stringify_keys:, schema:)
     rescue ::StandardError, SystemStackError
-      hash.to_h { |key, _| [stringify_keys ? key.to_s : key, OMITTED] }
+      filter_hash(hash, stringify_keys:, schema:) { OMITTED }
+    end
+
+    def log_message(value, allow_binary: false)
+      case value
+      when Hash then structure(value).inspect
+      when Array then structure({ items: value }, schema: { "items" => nil }).fetch(:items).inspect
+      else text(value, allow_binary:)
+      end
     end
 
     private
@@ -145,13 +155,37 @@ module Kitchen
       result << message[offset..]
     end
 
-    def filter_values(value, stringify_keys:)
+    def filter_hash(hash, stringify_keys:, schema:)
+      result = {}
+      reserved = nil
+      hash.each do |key, value|
+        name = key.to_s
+        safe_key = schema&.key?(name) ? name : text(name)
+        if safe_key == name
+          safe_key = key unless stringify_keys
+        else
+          # Keep existing keys and other redacted entries when their masks
+          # coincide. The suffix carries no information from the original key.
+          reserved ||= hash.keys.map(&:to_s)
+          base = safe_key
+          suffix = 1
+          while reserved.include?(safe_key) || result.key?(safe_key)
+            suffix += 1
+            safe_key = "#{base} (#{suffix})"
+          end
+        end
+        result[safe_key] = yield(value, schema&.fetch(name, schema[nil]))
+      end
+      result
+    end
+
+    def filter_values(value, stringify_keys:, schema:)
       case value
       when Hash
-        value.to_h do |key, entry|
-          [stringify_keys ? key.to_s : key, filter_values(entry, stringify_keys:)]
+        filter_hash(value, stringify_keys:, schema:) do |entry, child_schema|
+          filter_values(entry, stringify_keys:, schema: child_schema)
         end
-      when Array then value.map { |entry| filter_values(entry, stringify_keys:) }
+      when Array then value.map { |entry| filter_values(entry, stringify_keys:, schema:) }
       when String then value == MASK || value == OMITTED ? value : text(value)
       when Symbol then (filtered = text(value.to_s)) == value.to_s ? value : filtered
       when Numeric, NilClass, TrueClass, FalseClass then value
