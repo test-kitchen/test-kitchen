@@ -7,7 +7,7 @@ module Kitchen
   # @api private
   module Completion
     SHELLS = %w{bash zsh fish}.freeze
-    INSTANCE_COMMANDS = %w{create converge setup verify destroy test list diagnose login logs doctor exec}.freeze
+    INSTANCE_COMMANDS = %w{create converge setup verify destroy test build publish list diagnose login logs doctor exec}.freeze
     INSTANCE_POSITION = "instances\0".freeze
 
     def self.script(shell)

@@ -73,6 +73,17 @@ Although some older code and examples mention driver `setup` and driver
 The instance `setup` action is empty, and verification is handled by the
 verifier.
 
+### Publishing
+
+Implement `publish(state)` to opt a driver in to `kitchen publish` and `kitchen build`.
+Kitchen passes the state of a successfully verified source. The hook must leave
+the source available, raise an error if publication fails, and return only once
+the artifact is ready. Kitchen does not write changes to the supplied state back
+to the state file. The build command destroys the source after the hook succeeds.
+
+Drivers may share implementation between this hook and `package(state)` when the
+packaging operation meets the same requirements.
+
 ## State
 
 Every driver action receives a mutable `state` hash:
