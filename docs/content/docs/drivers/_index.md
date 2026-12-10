@@ -6,7 +6,7 @@ menu:
     weight: 10
 ---
 
-A Test Kitchen *driver* is what supports configuring the compute instance that is used for isolated testing. This is typically a local hypervisor (Hyper-V), hypervisor abstraction layer (Vagrant), or cloud service (AWS EC2).
+A Test Kitchen *driver* is what supports configuring the compute instance that is used for isolated testing. This is typically a local hypervisor (Hyper-V), hypervisor abstraction layer (Vagrant), or cloud service (AWS EC2). A driver can also work on a disk image.
 
 Driver availability depends on the Ruby environment that runs `kitchen`. A system Ruby install, Cinc Workstation, and Chef Workstation may each provide a different set of installed driver gems. Check the environment you are using before assuming a driver is available:
 
@@ -17,7 +17,7 @@ chef gem list kitchen-vagrant
 
 Install missing driver gems into that same environment.
 
-### Drivers documented here
+## Drivers documented here
 
 | Driver | Target |
 | ---- | ---- |
@@ -31,10 +31,11 @@ Install missing driver gems into that same environment.
 | [Microsoft Azure](/docs/drivers/azurerm) | Azure Resource Manager |
 | [Microsoft Hyper-V](/docs/drivers/hyperv) | Local Hyper-V |
 | [OpenStack](/docs/drivers/openstack) | OpenStack, including Rackspace OpenStack Flex |
+| [Raw Image](/docs/drivers/raw-image) | Local raw Linux disk images |
 | [VMware vCenter](/docs/drivers/vcenter) | VMware vCenter |
 | [VMware vRealize Automation](/docs/drivers/vra) | vRealize Automation |
 
-### Other driver projects
+## Other driver projects
 
 These drivers exist but are not documented on this site. Check each project for current status before adopting it:
 
