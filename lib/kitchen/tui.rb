@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
+require "date" unless defined?(Date)
 require "json" unless defined?(JSON)
+require "time" unless defined?(Time.iso8601)
 require "ratatui_ruby"
 require_relative "../kitchen"
 require_relative "release_report"
@@ -96,6 +98,10 @@ module Kitchen
       end
     rescue SystemCallError => e
       @notice = e.message
+    end
+
+    def release_filters_available?
+      @release_report&.fetch(:findings)&.any?
     end
 
     def visible_instances
@@ -222,6 +228,7 @@ module Kitchen
       when :plan then plan_key(key)
       when :setup then setup_key(key)
       when :actions then actions_key(key)
+      when :release_status then release_status_key(key)
       else detail_key(key)
       end
     rescue SystemCallError => e
@@ -401,11 +408,12 @@ module Kitchen
       when "esc" then @prompt = nil
       when "backspace" then prompt[:text].chop!
       when "enter"
-        if prompt[:kind] == :filter
+        case prompt[:kind]
+        when :filter
           @filter = prompt[:text]
           @cursor = 0
-        elsif prompt[:kind] == :"artifact id"
-          start_release_status(prompt[:text].strip)
+        when :"artifact id" then start_release_status(prompt[:text].strip)
+        when :minimum_score, :first_seen_since then set_release_filter(prompt[:kind], prompt[:text].strip)
         else
           @query = prompt[:text]
           find(1)
@@ -532,6 +540,7 @@ module Kitchen
 
     def release_report_output(text, status)
       @release_report = nil
+      @release_filters = {}
       return text unless status.success?
 
       report = JSON.parse(text, symbolize_names: true)
@@ -540,6 +549,75 @@ module Kitchen
       self.class.clean(output.join("\n"))
     rescue JSON::ParserError, KeyError, TypeError, NoMethodError
       "Kitchen returned an invalid release report."
+    end
+
+    def release_status_key(key)
+      return detail_key(key) unless release_filters_available?
+
+      case key
+      when "s"
+        @release_filters[:high_only] = !@release_filters[:high_only]
+        apply_release_filters
+      when "m"
+        @prompt = { kind: :minimum_score, label: "Min score (0–10)", text: @release_filters[:minimum_score].to_s.dup }
+      when "d"
+        @prompt = { kind: :first_seen_since, label: "Since (YYYY-MM-DD UTC)", text: @release_filters[:first_seen_since].to_s.dup }
+      when "x"
+        @release_filters.clear
+        apply_release_filters
+      else
+        detail_key(key)
+      end
+    end
+
+    def set_release_filter(kind, text)
+      value = if !text.empty? && kind == :minimum_score
+                score = Float(text, exception: false)
+                return @notice = "Enter a score from 0 to 10, or leave blank." unless score&.between?(0, 10)
+
+                score
+              elsif !text.empty?
+                raise Date::Error unless text.match?(/\A\d{4}-\d{2}-\d{2}\z/)
+
+                Date.iso8601(text, Date::GREGORIAN)
+              end
+      @release_filters[kind] = value
+      apply_release_filters
+    rescue Date::Error
+      @notice = "Enter a valid UTC date (YYYY-MM-DD), or leave blank."
+    end
+
+    def apply_release_filters
+      all = @release_report.fetch(:findings)
+      high_only, minimum_score, since = @release_filters.values_at(:high_only, :minimum_score, :first_seen_since)
+      findings = all.select do |finding|
+        score = finding[:score]
+        (!high_only || %w{high critical}.include?(finding[:severity])) &&
+          (!minimum_score || (score.is_a?(Numeric) && score >= minimum_score)) &&
+          (!since || first_seen_since?(finding, since))
+      end
+
+      active = [
+        ("High/Critical" if high_only),
+        ("score ≥ #{minimum_score}" if minimum_score),
+        ("first seen since #{since} UTC" if since),
+      ].compact
+      lines = if active.empty?
+                ReleaseReport.lines(@release_report)
+              else
+                ["Showing #{findings.size} of #{all.size} findings · #{active.join(" · ")}",
+                 *ReleaseReport.lines(@release_report.merge(findings:), empty_message: "No findings match the filters.")]
+              end
+      @output = self.class.clean(lines.join("\n"))
+      @notice = nil
+      @offset = 0
+    end
+
+    def first_seen_since?(finding, since)
+      timestamp = finding[:first_observed_at]
+      timestamp.is_a?(String) && Time.iso8601(timestamp).utc.to_date >= since
+    rescue ArgumentError
+      false
     end
 
     def start_diagnostic(action)

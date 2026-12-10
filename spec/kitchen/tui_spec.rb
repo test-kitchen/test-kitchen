@@ -91,6 +91,62 @@ describe Kitchen::TUI do
     assert_includes capture(55, 18), "Upgrade dbus"
   end
 
+  it "filters release findings by severity, minimum score and UTC first-observed date before grouping" do
+    complete_setup
+    report = {
+      artifact: { id: "ami-12345678" },
+      scan: { status: "completed" },
+      findings: [
+        { id: "CVE-2026-1001", severity: "high", score: 6.6, first_observed_at: "2026-12-10T00:00:00Z", package_group: "dbus" },
+        { id: "CVE-2026-1002", severity: "critical", score: 9, first_observed_at: "2026-12-10T00:30:00+01:00", package_group: "glibc" },
+        { id: "CVE-2026-1003", severity: "high", score: 0.0, first_observed_at: "2026-12-10T02:00:00Z", package_group: "dbus" },
+        { id: "CVE-2026-1004", severity: "medium", score: 8, package_group: "expat" },
+        { id: "CVE-2026-1005", severity: "high", first_observed_at: "2026-12-10T02:00:00Z", package_group: "dbus" },
+      ],
+    }
+    @project.stubs(:reap).returns(["release-status", stub(success?: true), JSON.generate(report)])
+    @app.refresh
+    assert_includes capture(36, 18), "[s] Severity [m] Min score [d] Date"
+
+    @app.handle("s")
+    assert_includes @app.output, "Showing 4 of 5 findings"
+    refute_includes @app.output, "expat"
+    @app.handle("s")
+    assert_includes @app.output, "5 findings across 3 package groups"
+    @app.handle("s")
+
+    @app.handle("m")
+    assert_includes capture(36, 18), "[Enter] Apply   [Esc] Cancel"
+    ["6", ".", "6", "enter"].each { |key| @app.handle(key) }
+    assert_includes @app.output, "Showing 2 of 5 findings"
+    assert_includes @app.output, "CVE-2026-1001 (6.6)"
+    refute_includes @app.output, "CVE-2026-1005"
+
+    @app.handle("d")
+    "2026-12-10".each_char { |key| @app.handle(key) }
+    @app.handle("enter")
+    assert_includes @app.output, "Showing 1 of 5 findings"
+    assert_includes @app.output, "1 finding across 1 package group"
+    refute_includes @app.output, "glibc"
+
+    @app.handle("d")
+    10.times { @app.handle("backspace") }
+    "2026-02-30".each_char { |key| @app.handle(key) }
+    @app.handle("enter")
+    assert_match(/Enter a valid UTC date/, @app.notice)
+    assert_includes @app.output, "Showing 1 of 5 findings"
+
+    @app.handle("d")
+    10.times { @app.handle("backspace") }
+    "2026-12-11".each_char { |key| @app.handle(key) }
+    @app.handle("enter")
+    assert_includes @app.output, "No findings match the filters."
+    assert_equal report, @app.release_report
+
+    @app.handle("x")
+    assert_includes @app.output, "5 findings across 3 package groups"
+  end
+
   it "reads the full release report from a subprocess apart from diagnostics" do
     output = "x" * 131_073
     command = 'warn "driver diagnostic"; print "x" * 131_073'

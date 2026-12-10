@@ -290,7 +290,10 @@ module Kitchen
 
       def draw_footer(area)
         message = if @app.prompt
-                    " #{@app.prompt[:kind].capitalize}: #{@app.prompt[:text]}▏ [Enter] Apply   [Esc] Cancel"
+                    label = @app.prompt[:label] || @app.prompt[:kind].capitalize
+                    input = " #{label}: #{@app.prompt[:text]}▏"
+                    input << " [Enter] Apply   [Esc] Cancel" unless @app.screen == :release_status
+                    input
                   else
                     " #{@app.notice}"
                   end
@@ -304,6 +307,14 @@ module Kitchen
                when :brief
                  [" [Enter] Full log at failure   [↑↓] Scroll   [ / ] Failures",
                   " [a] Actions   [i] Config   [Tab] Instance   [Esc] Matrix"]
+               when :release_status
+                 if @app.prompt
+                   [" [Enter] Apply   [Esc] Cancel"]
+                 elsif @app.release_filters_available?
+                   [" [s] Severity [m] Min score [d] Date", " [x] Reset [↑↓] Scroll [Esc] Back"]
+                 else
+                   [" [↑↓ / PgUp / PgDn] Scroll   [Esc] Back"]
+                 end
                when :plan then [" [y] Run   [↑↓] Scroll   [Esc] Back"]
                when :setup then [" [↑↓] Recipe   [Enter] Write configuration   [q] Quit"]
                else [" [↑↓ / PgUp / PgDn] Scroll   [Esc] Back"]

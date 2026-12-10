@@ -6,14 +6,14 @@ module Kitchen
   module ReleaseReport
     SEVERITIES = %w{critical high medium low informational}.freeze
 
-    def self.lines(report)
+    def self.lines(report, empty_message: "No findings reported.")
       artifact = report.fetch(:artifact)
       scan = report.fetch(:scan)
       [
         [artifact[:type], artifact.fetch(:id), artifact[:location], artifact[:status]].compact.join(" · "),
         "Sharing: #{sharing(artifact)}",
         "Scan: #{scan_summary(scan)}",
-        *finding_summary(scan, report.fetch(:findings)),
+        *finding_summary(scan, report.fetch(:findings), empty_message),
       ]
     end
 
@@ -39,18 +39,19 @@ module Kitchen
       end
     end
 
-    def self.finding_summary(scan, findings)
+    def self.finding_summary(scan, findings, empty_message)
       case scan[:findings_status]
       when "pending" then return ["Findings are still pending."]
       when "unavailable" then return ["Findings unavailable (#{scan[:findings_error]})."]
       end
       return [] if findings.nil?
-      return ["No findings reported."] if findings.empty?
+      return [empty_message] if findings.empty?
 
       groups = findings.group_by { |finding| finding[:package_group] || "Package unspecified" }
       sorted = groups.sort_by { |name, entries| [entries.map { |finding| severity_rank(finding) }.min, name] }
-      noun = groups.size == 1 ? "group" : "groups"
-      ["#{findings.size} findings across #{groups.size} package #{noun}",
+      finding_label = findings.size == 1 ? "finding" : "findings"
+      group_label = groups.size == 1 ? "group" : "groups"
+      ["#{findings.size} #{finding_label} across #{groups.size} package #{group_label}",
        *sorted.flat_map { |name, entries| package_lines(name, entries) }]
     end
 
