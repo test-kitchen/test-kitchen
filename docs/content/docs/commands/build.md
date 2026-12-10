@@ -24,3 +24,6 @@ the instance if needed and retry with [`kitchen publish`](/docs/commands/publish
 [`kitchen destroy`](/docs/commands/destroy) when you are done with the source.
 
 Run one Kitchen command at a time against a given instance while a build is in progress.
+
+After the build, follow the driver's sharing steps and
+[check the published artifact](/docs/commands/publish/#check-the-published-artifact).

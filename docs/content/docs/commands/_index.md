@@ -87,6 +87,7 @@ The five lifecycle subcommands — but not `kitchen test` — also accept `--fai
 - [`kitchen test`](/docs/commands/test) — run the full cycle
 - [`kitchen build`](/docs/commands/build) — run a clean test cycle, publish, then tear down the source
 - [`kitchen publish`](/docs/commands/publish) — publish from an existing verified instance
+- [`kitchen release-status`](/docs/commands/release-status) — read a published artifact's release details
 
 **Inspecting and debugging**
 
@@ -100,7 +101,6 @@ The five lifecycle subcommands — but not `kitchen test` — also accept `--fai
 **Project and environment**
 
 - [`kitchen init`](/docs/commands/init) — add Test Kitchen to a project
-- [`kitchen release-status`](/docs/commands/release-status) — read a published artifact's release details
 - [`kitchen snapshot export`](/docs/commands/snapshot) — export an existing instance
 - [`kitchen console`](/docs/commands/console) — interactive Ruby console
 - [`kitchen version`](/docs/commands/version) — print the version

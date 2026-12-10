@@ -7,9 +7,11 @@ menu:
     weight: 38
 ---
 
-Read the release report for an artifact using its driver. Point the command
-at one Kitchen instance to select the driver and its credentials. The artifact
-ID may refer to an earlier release.
+Read the release report for an artifact after
+[`kitchen publish`](/docs/commands/publish) or
+[`kitchen build`](/docs/commands/build). Point the command at one Kitchen
+instance to select the driver and its credentials. Supply the artifact ID from
+the current or an earlier release.
 
 ```sh
 kitchen release-status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0

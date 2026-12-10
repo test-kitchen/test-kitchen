@@ -86,7 +86,8 @@ packaging operation meets the same requirements.
 
 ### Release status
 
-Implement `release_status(artifact_id)` to expose a read-only report through
+After publishing, a driver can implement `release_status(artifact_id)` to
+expose a read-only report through
 `kitchen release-status` and the TUI. Return a hash with symbol keys and these
 fields. Use lowercase strings for status and severity.
 

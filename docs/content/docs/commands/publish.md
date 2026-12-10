@@ -24,3 +24,17 @@ publication attempt. Cloud instances can incur charges until you destroy them.
 
 Use [`kitchen build`](/docs/commands/build) to start from a clean instance and clean up
 automatically after a successful publication.
+
+## Check the published artifact
+
+Keep the artifact ID from the driver and complete any driver-specific sharing
+steps. If the driver supports release reporting, use
+[`kitchen release-status`](/docs/commands/release-status) to check sharing and
+review any scan findings for that artifact:
+
+```bash
+kitchen release-status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0
+```
+
+You can run this check after destroying the source instance. Run it again later
+to see updated scan results.

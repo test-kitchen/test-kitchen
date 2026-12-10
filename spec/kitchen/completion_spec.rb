@@ -46,7 +46,7 @@ describe "Kitchen shell completion" do
 
   it "keeps the fast-path command list aligned with the CLI's selector commands" do
     selector_commands = Kitchen::CLI.tasks.values.select { |command| command.usage.include?("INSTANCE|REGEXP") }
-    assert_equal selector_commands.map(&:name).sort, Kitchen::Completion::INSTANCE_COMMANDS.sort
+    assert_equal selector_commands.map { |command| command.usage.split.first }.sort, Kitchen::Completion::INSTANCE_COMMANDS.sort
     assert_equal :list, Kitchen::CLI.map[:status]
     assert_empty Kitchen::CLI.class_options
   end
@@ -81,7 +81,9 @@ describe "Kitchen shell completion" do
 
     names = candidates
     assert_equal %w{default-extra-ubuntu-2404 other-windows-2025}, names
-    assert_equal %w{default-extra-ubuntu-2404}, candidates("verify", "def")
+    %w{verify build publish release-status}.each do |command|
+      assert_equal %w{default-extra-ubuntu-2404}, candidates(command, "def")
+    end
     refute File.exist?(File.join(@project, ".kitchen"))
     assert_equal names, kitchen("list", "--bare").lines.map(&:chomp).sort
 
