@@ -1,5 +1,47 @@
 # Test Kitchen Change Log
 
+## [5.0.0](https://github.com/test-kitchen/test-kitchen/compare/v4.3.0...v5.0.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* Test Kitchen now requires Ruby 4.0 or later.
+* Use kitchen snapshot export to capture an existing instance.
+* Test Kitchen now requires Ruby 4.0 or later.
+
+### Features
+
+* add exact Kitchen run reports ([#2173](https://github.com/test-kitchen/test-kitchen/issues/2173)) ([e8867d2](https://github.com/test-kitchen/test-kitchen/commit/e8867d29fe80b49db66dbcdd21b07b0f7f6b3598))
+* add Kitchen build and publish commands ([#2214](https://github.com/test-kitchen/test-kitchen/issues/2214)) ([a54b49a](https://github.com/test-kitchen/test-kitchen/commit/a54b49a31c5db1d80f4bb13c8d3cc2ab5b14217f))
+* add the interactive Kitchen TUI ([#2171](https://github.com/test-kitchen/test-kitchen/issues/2171)) ([9f1645c](https://github.com/test-kitchen/test-kitchen/commit/9f1645cce9bf9da4861a0b1733fb9aad7541d0d2))
+* allow verified registry archive mirrors ([#2188](https://github.com/test-kitchen/test-kitchen/issues/2188)) ([a9176f6](https://github.com/test-kitchen/test-kitchen/commit/a9176f6456ed956942567954b85602ed119b4786))
+* authenticate to HTTPS box registries ([#2191](https://github.com/test-kitchen/test-kitchen/issues/2191)) ([ac67689](https://github.com/test-kitchen/test-kitchen/commit/ac676893cd6632d113a89365c0ab4b0b96acbe0e))
+* check and cache box updates ([#2180](https://github.com/test-kitchen/test-kitchen/issues/2180)) ([f5bd339](https://github.com/test-kitchen/test-kitchen/commit/f5bd339b662c0251ad039f6b6ffc872b4b7f79f7))
+* check and cache registry box updates ([#2186](https://github.com/test-kitchen/test-kitchen/issues/2186)) ([d2582dd](https://github.com/test-kitchen/test-kitchen/commit/d2582ddeea6eb54c82c1a2a5538054693ad1ae99))
+* complete Kitchen instance names ([#2174](https://github.com/test-kitchen/test-kitchen/issues/2174)) ([aea5eb5](https://github.com/test-kitchen/test-kitchen/commit/aea5eb53a8ae556e7088a9a5c58e20e9d1fa2a9d))
+* list and repackage cached boxes ([#2183](https://github.com/test-kitchen/test-kitchen/issues/2183)) ([30a633d](https://github.com/test-kitchen/test-kitchen/commit/30a633d09c0fa4016e9701c8794fe429faf47ac2))
+* move package command to snapshot ([bc6c8e3](https://github.com/test-kitchen/test-kitchen/commit/bc6c8e3bb75243e06ced849d76ab805957dcad82))
+* open brief reports in the Kitchen TUI ([#2175](https://github.com/test-kitchen/test-kitchen/issues/2175)) ([568d3b9](https://github.com/test-kitchen/test-kitchen/commit/568d3b9fea5217e58ea04ff26978fd9748f95c31))
+* remove unleased cached box archives ([#2182](https://github.com/test-kitchen/test-kitchen/issues/2182)) ([188afa4](https://github.com/test-kitchen/test-kitchen/commit/188afa4154b6de0e132cc06634ed272c0da31bf4))
+* report artifact status in CLI and TUI ([#2215](https://github.com/test-kitchen/test-kitchen/issues/2215)) ([221a6c8](https://github.com/test-kitchen/test-kitchen/commit/221a6c8429eafac918d6baba29e5af1e156c1e23))
+* resolve box version requirements ([#2179](https://github.com/test-kitchen/test-kitchen/issues/2179)) ([253476c](https://github.com/test-kitchen/test-kitchen/commit/253476cfe74c2d7de63abce3a4c4fccfaefda72a))
+* resolve named boxes through a registry ([#2185](https://github.com/test-kitchen/test-kitchen/issues/2185)) ([379134a](https://github.com/test-kitchen/test-kitchen/commit/379134a93735854dd7cee88943a996d1d284ec39))
+* support Ruby 3.4 and 4.0 ([39346df](https://github.com/test-kitchen/test-kitchen/commit/39346dfa1b8feb9926432f2fe1a4929ebdcc6182))
+* trust a custom CA for box downloads ([#2190](https://github.com/test-kitchen/test-kitchen/issues/2190)) ([1ecedfb](https://github.com/test-kitchen/test-kitchen/commit/1ecedfbaecadab5122b5a984ce29e2a37bd96bcd))
+* try box archive mirrors in order ([#2181](https://github.com/test-kitchen/test-kitchen/issues/2181)) ([fe6b78a](https://github.com/test-kitchen/test-kitchen/commit/fe6b78acf1e95dc2f6cdc82f159453d5cca56ae5))
+
+
+### Bug Fixes
+
+* **deps:** allow Net::SSH 8.2 patch releases ([#2202](https://github.com/test-kitchen/test-kitchen/issues/2202)) ([1b5d8ec](https://github.com/test-kitchen/test-kitchen/commit/1b5d8ece0b01eeddbc26c268a462c564e68bd070))
+* **deps:** update dependency net-ssh to "&gt;= 2.9", "&lt; 8.4" ([#2209](https://github.com/test-kitchen/test-kitchen/issues/2209)) ([12832e1](https://github.com/test-kitchen/test-kitchen/commit/12832e1fe48e8d9dc9fdef7f0bd6e9b9edbff4a9))
+* load full ERB before rendering Kitchen YAML ([#2189](https://github.com/test-kitchen/test-kitchen/issues/2189)) ([88e2755](https://github.com/test-kitchen/test-kitchen/commit/88e2755f6e82be4b3b51163ea5da867f760b309a))
+* preserve errors and resume managed VM teardown ([#2177](https://github.com/test-kitchen/test-kitchen/issues/2177)) ([aa089be](https://github.com/test-kitchen/test-kitchen/commit/aa089be43cbacb56e8c2885d71cbe82f3b98de90))
+* redact secrets from Kitchen diagnostics ([#2212](https://github.com/test-kitchen/test-kitchen/issues/2212)) ([26dd5f1](https://github.com/test-kitchen/test-kitchen/commit/26dd5f15f21d45d600c8afdab5453d4d60313739))
+* reuse verified registry leases offline ([#2187](https://github.com/test-kitchen/test-kitchen/issues/2187)) ([3fbcd12](https://github.com/test-kitchen/test-kitchen/commit/3fbcd12210e0464a6efa79d14b8f6f11e85c00f8))
+* **tui:** target exact tests and report final outcomes ([#2178](https://github.com/test-kitchen/test-kitchen/issues/2178)) ([940f495](https://github.com/test-kitchen/test-kitchen/commit/940f495ff713b8946935862a960b5bbd6d14f922))
+* **winrm:** allow a custom server CA for HTTPS ([#2176](https://github.com/test-kitchen/test-kitchen/issues/2176)) ([72818f8](https://github.com/test-kitchen/test-kitchen/commit/72818f8b37d756c8191694a414ede120bacd8ecc))
+
 ## [4.3.0](https://github.com/test-kitchen/test-kitchen/compare/v4.2.1...v4.3.0) (2026-12-03)
 
 
