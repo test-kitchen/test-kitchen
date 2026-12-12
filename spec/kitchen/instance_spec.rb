@@ -35,6 +35,10 @@ class DummyStateFile
     @_state = {}
   end
 
+  def with_publication_lock
+    yield
+  end
+
   def read
     @_state.dup
   end
@@ -1122,6 +1126,15 @@ describe Kitchen::Instance do
         _ { instance.build }.must_raise Kitchen::ActionFailed
       end
 
+      it "keeps cleanup pending when a hook prevents teardown after publication" do
+        opts[:lifecycle_hooks] = Kitchen::LifecycleHooks.new({ pre_destroy: ["prepare cleanup"] }, state_file)
+        Kitchen::LifecycleHook::Local.any_instance.expects(:run_command).twice.returns(nil).then.raises(IOError, "stop")
+        driver.expects(:publish).once
+        _ { instance.build }.must_raise IOError
+        _ { instance.publish }.must_raise Kitchen::ActionFailed
+        _(state_file.read[:my_id]).wont_be_nil
+      end
+
       it "retains the failed teardown without publishing again" do
         driver.expects(:destroy).twice.returns(nil).then.raises(Kitchen::ActionFailed, "cleanup failed")
         driver.expects(:publish).once
@@ -1150,6 +1163,16 @@ describe Kitchen::Instance do
 
         _(instance.publish).must_equal "artifact"
         _(state_file.read).must_equal({ last_action: "verify" })
+      end
+
+      it "makes verifier connection changes visible to post and finally hooks" do
+        state_file.write(last_action: "setup", hostname: "before")
+        opts[:lifecycle_hooks] = Kitchen::LifecycleHooks.new({ post_verify: ["post"], finally_verify: ["final"] }, state_file)
+        verifier.define_singleton_method(:call) { |state| state[:hostname] = "after" }
+        Kitchen::LifecycleHook::Local.any_instance.expects(:run_command).twice.with do |_, options|
+          options[:environment]["KITCHEN_INSTANCE_HOSTNAME"] == "after"
+        end
+        instance.verify
       end
 
       it "refuses an earlier pass while the next verification is running" do

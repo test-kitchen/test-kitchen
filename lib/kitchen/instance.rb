@@ -165,7 +165,7 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def verify
-      transition_to(:verify)
+      state_file.with_publication_lock { transition_to(:verify) }
     end
 
     # Destroys this instance.
@@ -190,12 +190,16 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def test(destroy_mode = :passing)
+      state_file.with_publication_lock { test_cycle(destroy_mode) }
+    end
+
+    def test_cycle(destroy_mode)
       begin
         elapsed = Benchmark.measure do
           banner "Cleaning up any prior instances of #{to_str}"
           destroy
           logger.with_metadata(test_outcome: "running") { banner "Testing #{to_str}" }
-          verify
+          transition_to(:verify)
           destroy if destroy_mode == :passing
         end
         info "Finished testing #{to_str} #{Util.duration(elapsed.real)}."
@@ -209,17 +213,21 @@ module Kitchen
       raise
     end
 
+    private :test_cycle
+
     # Runs a clean test cycle, publishes the artifact, and removes the source
     # instance after successful publication.
     #
     # @return [self] this instance, used to chain actions
     def build
       ensure_publish_supported!
-      test(:never)
-      state = guest_state(:publish)
-      source_session_id = state[:instance_session_id]
-      publish_verified(state)
-      transition_to(:destroy, expected_session_id: source_session_id)
+      state_file.with_publication_lock do
+        test_cycle(:never)
+        state = guest_state(:publish)
+        source_session_id = state.fetch(:instance_session_id)
+        publish_verified(state)
+        transition_to(:destroy, expected_session_id: source_session_id)
+      end
       self
     end
 
@@ -228,7 +236,7 @@ module Kitchen
     # @return the result of the driver's publish hook
     def publish
       ensure_publish_supported!
-      publish_verified(guest_state(:publish))
+      state_file.with_publication_lock { publish_verified(guest_state(:publish)) }
     end
 
     def release_status_supported?
@@ -395,7 +403,8 @@ module Kitchen
     end
 
     def publish_verified(state)
-      unless state[:last_action] == "verify" && state[:last_error].nil? && !state[:verification_in_progress]
+      unless state[:last_action] == "verify" && state[:last_error].nil? &&
+          !state[:verification_in_progress] && !state[:publication_cleanup_pending]
         raise ActionFailed, "Run kitchen verify successfully before publishing"
       end
 
@@ -505,6 +514,11 @@ module Kitchen
         end
 
         ManagedVMLifecycle.validate_owner!(state, adapter ? driver.class.name : nil)
+        if expected_session_id
+          # Even a failed pre_destroy hook must not make the artifact publishable again.
+          state[:publication_cleanup_pending] = true
+          action_runner.persist_state(state, :destroy, !!adapter)
+        end
         FSM.actions(state[:last_action], desired).each do |transition|
           if transition == :verify
             result = verify_action(adapter)
@@ -590,6 +604,9 @@ module Kitchen
         @lifecycle_hooks.run_with_hooks(:verify, state_file) do
           banner "Verifying #{to_str}..."
           verifier.call(state)
+        ensure
+          # Post and finally hooks read connection details from the state file.
+          action_runner.persist_state(state.merge(verification_in_progress: true), :verify, !!adapter)
         end
       end
       with_current_action_metadata(:verify) do
@@ -866,6 +883,8 @@ module Kitchen
         failure = "Could not save VM progress. Check permissions and free space for #{state_file.path}. (#{e.message})"
         raise ManagedVMFailure, ManagedVMLifecycle.failure_message(what, instance.name, failure)
       end
+
+      public :persist_state
 
       def synchronize_or_call(what, state)
         plugin_class = plugin_class_for_action(what)

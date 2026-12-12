@@ -4,6 +4,7 @@ require_relative "../spec_helper"
 require "open3"
 require "json"
 require "yaml"
+require "kitchen/state_file"
 
 describe "Artifact publication across Kitchen invocations" do
   before do
@@ -41,6 +42,8 @@ describe "Artifact publication across Kitchen invocations" do
   end
 
   it "preserves every instance log on successful and failed status queries" do
+    assert kitchen("verify", "demo-local").last.success?
+    assert kitchen("destroy", "demo-local").last.success?
     directory = File.join(@root, ".kitchen", "logs")
     FileUtils.mkdir_p(directory)
     logs = %w{local other}.product(%w{log ndjson}).to_h do |platform, extension|
@@ -77,6 +80,36 @@ describe "Artifact publication across Kitchen invocations" do
     assert status.success?, error
     assert_includes output, "Upgrade the affected packages"
     logs.each { |path, original| assert_equal original, File.binread(path) }
+  end
+
+  it "excludes publication and verification while another process owns the source" do
+    assert kitchen("verify", "demo-local").last.success?
+    Kitchen::StateFile.new(@root, "demo-local").with_publication_lock do
+      %w{publish verify build}.each do |command|
+        _, error, status = kitchen(command, "demo-local")
+        refute status.success?
+        assert_includes error, "already running"
+      end
+    end
+    refute File.exist?(File.join(@root, "published"))
+    assert kitchen("publish", "demo-local").last.success?
+  end
+
+  it "rejects a retry when the verifier itself fails" do
+    assert kitchen("verify", "demo-local").last.success?
+    File.open(@driver, "a") do |file|
+      file.write(<<~'VERIFIER')
+        require "kitchen/verifier/dummy"
+        class Kitchen::Verifier::Dummy
+          def call(state)
+            raise Kitchen::ActionFailed, "verifier failed"
+          end
+        end
+      VERIFIER
+    end
+    refute kitchen("verify", "demo-local").last.success?
+    refute kitchen("publish", "demo-local").last.success?
+    refute File.exist?(File.join(@root, "published"))
   end
 
   %w{pre_verify post_verify finally_verify}.each do |hook|

@@ -21,7 +21,7 @@ or `all`. Kitchen processes matching instances one at a time.
 A failed verification prevents publication. This includes failures in the
 `pre_verify`, `post_verify` and `finally_verify` hooks. A new verification attempt
 invalidates the previous pass until the whole phase succeeds.
- If verification or publication fails, Kitchen
+If verification or publication fails, Kitchen
 leaves the source instance available for troubleshooting. After fixing the failure, verify
 the instance if needed and retry with [`kitchen publish`](/docs/commands/publish). Use
 [`kitchen destroy`](/docs/commands/destroy) when you are done with the source.

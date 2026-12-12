@@ -73,7 +73,10 @@ module Kitchen
     attr_accessor :run_record
 
     # Read-only commands can supply a logger without opening instance log files.
-    attr_writer :instance_logger
+    def instance_logger=(logger)
+      @instances = nil
+      @instance_logger = logger
+    end
 
     # @return [String] an absolute path to the directory containing test suites
     # @api private

@@ -11,6 +11,7 @@ module Kitchen
       def call
         previous_logger = Kitchen.logger
         Kitchen.logger = Kitchen::Logger.new(stdout: $stderr, level: previous_logger.level, colorize: false)
+        @config = config.dup
         config.instance_logger = Kitchen.logger
         if options[:json]
           shell.say(JSON.generate(report))
