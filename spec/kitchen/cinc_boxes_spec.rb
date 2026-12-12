@@ -44,6 +44,7 @@ describe Kitchen::Box::CincBoxes do
     _(http.max_retries).must_equal 0
     key = [message.method, message.path]
     @requests << key
+    _(http.verify_mode).must_equal OpenSSL::SSL::VERIFY_PEER unless message.path == @endpoint
     if message.path.start_with?("/api/v2/box")
       _(message["Authorization"]).must_equal "Bearer private-token"
     else
@@ -101,14 +102,23 @@ describe Kitchen::Box::CincBoxes do
   end
 
   it "rejects unsafe settings before contacting the registry" do
-    [nil, "http://localhost", "#{@origin}/boxes", "#{@origin}?foo", "#{@origin}#bar",
-     "https://secret@example.org", "https://example.org:99999"].each do |url|
+    urls = [nil, "http://localhost", "#{@origin}/boxes", "#{@origin}?foo", "#{@origin}#bar",
+      "https://secret@example.org", "https://example.org:99999"]
+    urls.each do |url|
       assert_raises(Kitchen::ActionFailed) { client(url: url) }
     end
-    [{ box: "bad/../linux" }, { version: "latest" }, { version: "1.2" }, { provider: "utm/other" },
-     { architecture: "../amd64" }, { token: nil }, { token: "private-token\n" }].each do |options|
+    invalid = [{ box: "bad/../linux" }, { version: "latest" }, { version: "1.2" }, { provider: "utm/other" },
+      { architecture: "../amd64" }, { token: nil }, { token: "private-token\n" }]
+    invalid.each do |options|
       assert_raises(Kitchen::ActionFailed) { client(**options) }
     end
+    _(@requests).must_be_empty
+  end
+
+  it "rejects incomplete fingerprints before declaring or verifying a variant" do
+    assert_raises(Kitchen::ActionFailed) { client.publish(@archive.path, active: false, checksum: nil) }
+    assert_raises(Kitchen::ActionFailed) { client.verify_release(@checksum, nil) }
+    assert_raises(Kitchen::ActionFailed) { client.verify_release(@checksum, 0) }
     _(@requests).must_be_empty
   end
 
@@ -126,7 +136,7 @@ describe Kitchen::Box::CincBoxes do
     _(@bodies["/api/v2/boxes"]).must_equal({ "box" => { "username" => "test", "name" => "linux" } })
     _(@bodies["/api/v2/box/test/linux/versions"]).must_equal({ "version" => { "version" => "1.2.3" } })
     _(@bodies["#{@release}/provider/virtualbox/amd64"]).must_equal({
-      "provider" => { "architecture" => "amd64", "checksum_type" => "sha256", "checksum" => @checksum }
+      "provider" => { "architecture" => "amd64", "checksum_type" => "sha256", "checksum" => @checksum },
     })
     _(logs.join).must_include "Uploading"
     _(logs.join).wont_include @options[:token]
@@ -155,8 +165,9 @@ describe Kitchen::Box::CincBoxes do
   end
 
   it "rejects unexpected upload URLs before sending any bytes" do
-    ["https://elsewhere.example#{@upload}", "https://boxes.example#{@upload}", "#{@origin}#{@upload}?x",
-     "#{@origin}/other", "#{@origin}#{@upload}0", "http://boxes.example:8443#{@upload}", nil].each do |url|
+    urls = ["https://elsewhere.example#{@upload}", "https://boxes.example#{@upload}", "#{@origin}#{@upload}?x",
+      "#{@origin}/other", "#{@origin}#{@upload}0", "http://boxes.example:8443#{@upload}", nil]
+    urls.each do |url|
       upload(url: url)
       assert_raises(Kitchen::ActionFailed) { client.publish(@archive.path, active: false, checksum: @checksum) }
       _(@requests.last.first).must_equal "GET"
@@ -185,9 +196,10 @@ describe Kitchen::Box::CincBoxes do
   end
 
   it "requires an exact public variant, checksum, byte count when provided, and registry origin" do
-    [{ box: "other/linux" }, { version: "1.2.4" }, { status: "unreleased" }, { name: "virtualbox" },
-     { architecture: "amd64" }, { checksum_type: "md5" }, { checksum: "0" * 64 }, { bytes: 4 },
-     { url: "https://other.example/archive" }].each do |change|
+    changes = [{ box: "other/linux" }, { version: "1.2.4" }, { status: "unreleased" }, { name: "virtualbox" },
+      { architecture: "amd64" }, { checksum_type: "md5" }, { checksum: "0" * 64 }, { bytes: 4 },
+      { url: "https://other.example/archive" }]
+    changes.each do |change|
       metadata(**change)
       assert_raises(Kitchen::ActionFailed) { client.verify_release(@checksum, @payload.bytesize) }
     end
