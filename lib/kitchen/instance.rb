@@ -284,8 +284,11 @@ module Kitchen
     # Perform package.
     #
     def package_action
-      banner "Packaging remote instance"
-      driver.package(state_file.read)
+      # The driver may acquire its own lifecycle lock inside package.
+      state_file.with_publication_lock do
+        banner "Packaging remote instance"
+        driver.package(state_file.read)
+      end
     end
 
     # Check system and configuration for common errors.
@@ -407,7 +410,8 @@ module Kitchen
         raise ActionFailed, "Already published. Run kitchen destroy to finish cleanup before building a new source"
       end
 
-      unless state[:last_action] == "verify" && state[:last_error].nil? && !state[:verification_in_progress]
+      unless state[:last_action] == "verify" && state[:last_error].nil? &&
+          !state[:verification_in_progress] && !state[:verification_invalidated]
         raise ActionFailed, "Run kitchen verify successfully before publishing"
       end
 
@@ -521,6 +525,16 @@ module Kitchen
           # Even a failed pre_destroy hook must not make the artifact publishable again.
           state[:publication_cleanup_pending] = true
           action_runner.persist_state(state, :destroy, !!adapter)
+        elsif state[:last_action] == "verify" && state[:last_error].nil?
+          # A pre-hook can change the guest before ActionRunner starts. Keep the
+          # last successful action for recovery, but revoke its publication pass.
+          if %i{create destroy}.include?(desired)
+            ManagedVMLifecycle.validate_record_key!(state) if adapter
+          else
+            ManagedVMLifecycle.validate_guest!(state, name)
+          end
+          invalidated = state.merge(verification_invalidated: true)
+          action_runner.persist_state(invalidated, desired, !!adapter)
         end
         FSM.actions(state[:last_action], desired).each do |transition|
           if transition == :verify
@@ -528,9 +542,18 @@ module Kitchen
             next
           end
 
-          @lifecycle_hooks.run_with_hooks(transition, state_file) do
+          hook_ran = false
+          @lifecycle_hooks.run_with_hooks(transition, state_file, before_hook: -> { hook_ran = true }) do
             result = adapter ? send("#{transition}_action", adapter) : send("#{transition}_action")
           end
+        rescue ManagedVMFailure => e
+          # A driver may veto cleanup while a capture is pending. Restore only
+          # our own checkpoint, after finally hooks, under the original locks.
+          if invalidated && !hook_ran && %i{create destroy}.include?(transition) &&
+              e.original.is_a?(ManagedVMLifecycle::StateUnchanged) && state_file.read == invalidated
+            action_runner.persist_state(state, transition, !!adapter)
+          end
+          raise
         end
         result
       end
@@ -827,11 +850,6 @@ module Kitchen
           unless %i{create destroy}.include?(what)
             ManagedVMLifecycle.validate_guest!(state, instance.name)
           end
-          # A second process must not publish an earlier pass while we reverify.
-          if what == :verify && state[:last_action] == "verify"
-            state[:verification_in_progress] = true
-            persist_state(state, what, managed)
-          end
           elapsed = Benchmark.measure do
             synchronize_or_call(what, state, &block)
           end
@@ -926,6 +944,7 @@ module Kitchen
       end
 
       def record_attempt(state, what, action_id, session_id)
+        state.delete(:verification_invalidated)
         state.delete(:verification_in_progress) if what == :verify
         state[:instance_session_id] = session_id
         state[:last_attempted_action] = what.to_s

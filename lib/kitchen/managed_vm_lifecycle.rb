@@ -23,6 +23,12 @@ module Kitchen
       raise StateUnchanged, "Restore the managed VM driver (#{records[:driver]}) in the Kitchen configuration."
     end
 
+    def self.validate_record_key!(state)
+      return if !state.key?(:managed_vm) || records(state)
+
+      raise StateUnchanged, "Saved state already uses the managed_vm key. Use the previous driver version to clean up the instance before opting in."
+    end
+
     def self.validate_guest!(state, instance_name)
       records = records(state)
       return if !records || records.dig(:current, :ready)
@@ -107,9 +113,8 @@ module Kitchen
     def load_records(state)
       records = self.class.records(state)
       return records if records
-      if state.key?(:managed_vm)
-        raise StateUnchanged, "Saved state already uses the managed_vm key. Use the previous driver version to clean up the instance before opting in."
-      end
+
+      self.class.validate_record_key!(state)
 
       record = @adapter.recover(state)
       state[:managed_vm] = { schema: STATE_SCHEMA, driver: @driver_name, current: record, cleanup: [] }

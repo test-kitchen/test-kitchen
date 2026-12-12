@@ -15,6 +15,10 @@ describe "Artifact publication across Kitchen invocations" do
       require "kitchen/driver/dummy"
 
       class Kitchen::Driver::Dummy
+        def package(state)
+          File.write("exported", state.fetch(:my_id))
+        end
+
         def publish(state)
           File.write("published", state.fetch(:my_id))
         end
@@ -93,6 +97,81 @@ describe "Artifact publication across Kitchen invocations" do
     end
     refute File.exist?(File.join(@root, "published"))
     assert kitchen("publish", "demo-local").last.success?
+  end
+
+  it "invalidates a pass durably before an interrupted reconverge" do
+    assert kitchen("verify", "demo-local").last.success?
+    original = state
+    File.open(@driver, "a") do |file|
+      file.write(<<~'PROVISIONER')
+        require "kitchen/provisioner/dummy"
+        class Kitchen::Provisioner::Dummy
+          def call(state)
+            File.write("changed", state.fetch(:my_id))
+            exit! 37
+          end
+        end
+      PROVISIONER
+    end
+
+    assert_equal 37, kitchen("converge", "demo-local").last.exitstatus
+    assert_equal original.fetch("my_id"), File.read(File.join(@root, "changed"))
+    history = %w{last_action last_attempted_action last_action_id instance_session_id last_kitchen_run_id}
+    assert_equal original.values_at(*history), state.values_at(*history)
+    refute kitchen("publish", "demo-local").last.success?
+    refute File.exist?(File.join(@root, "published"))
+    assert kitchen("verify", "demo-local").last.success?
+    assert kitchen("publish", "demo-local").last.success?
+  end
+
+  it "rejects a concurrent snapshot export and releases the lock for subsequent actions" do
+    assert kitchen("verify", "demo-local").last.success?
+    original = state
+    export = %w{snapshot export demo-local}
+    Kitchen::StateFile.new(@root, "demo-local").with_publication_lock do
+      _, error, status = kitchen(*export)
+      refute status.success?
+      assert_includes error, "already running"
+      refute File.exist?(File.join(@root, "exported"))
+    end
+    assert kitchen(*export).last.success?
+    assert_equal original.fetch("my_id"), File.read(File.join(@root, "exported"))
+    assert_equal original, state
+    assert kitchen("publish", "demo-local").last.success?
+    assert kitchen("destroy", "demo-local").last.success?
+  end
+
+  it "resumes a pending capture after a driver vetoes cleanup without changing the source" do
+    File.open(@driver, "a") do |file|
+      file.write(<<~'DRIVER')
+        class Kitchen::Driver::Dummy
+          def publish(state)
+            unless File.exist?("receipt")
+              File.write("receipt", state.fetch(:last_action_id))
+              raise Kitchen::ActionFailed, "HTTP 503 after acceptance"
+            end
+            raise "different verification" unless File.read("receipt") == state.fetch(:last_action_id)
+
+            File.rename("receipt", "published")
+          end
+
+          def destroy(state)
+            raise Kitchen::ManagedVMLifecycle::StateUnchanged, "capture pending" if File.exist?("receipt")
+          end
+        end
+      DRIVER
+    end
+
+    assert kitchen("verify", "demo-local").last.success?
+    original = state
+    refute kitchen("publish", "demo-local").last.success?
+    _, error, status = kitchen("destroy", "demo-local")
+    refute status.success?
+    assert_includes error, "capture pending"
+    assert_equal original, state
+    assert kitchen("publish", "demo-local").last.success?
+    assert_equal original.fetch("last_action_id"), File.read(File.join(@root, "published"))
+    assert kitchen("destroy", "demo-local").last.success?
   end
 
   it "rejects a retry when the verifier itself fails" do

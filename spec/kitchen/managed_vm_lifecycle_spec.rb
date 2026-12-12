@@ -318,12 +318,24 @@ describe Kitchen::ManagedVMLifecycle do
     _(File.exist?(@state_file.path)).must_equal false
   end
 
+  it "leaves verification history alone when the guest fails preflight" do
+    @adapter.create_result = @adapter.lookup_result = "stable-id"
+    instance.verify
+    saved = @state_file.read
+    saved[:managed_vm][:current][:ready] = false
+    @state_file.write(saved)
+    @state_file.expects(:write_atomically).never
+
+    assert_raises(Kitchen::ManagedVMFailure) { instance.converge }
+    _(@state_file.read).must_equal saved
+  end
+
   it "preserves a legacy managed_vm key when an adopting driver cannot use it" do
-    @state_file.write(managed_vm: { legacy: "value" })
+    @state_file.write(managed_vm: { legacy: "value" }, last_action: "verify")
 
     assert_raises(Kitchen::ManagedVMFailure) { instance.create }
 
-    _(@state_file.read).must_equal({ managed_vm: { legacy: "value" } })
+    _(@state_file.read).must_equal({ managed_vm: { legacy: "value" }, last_action: "verify" })
     _(@adapter.events).must_be_empty
   end
 

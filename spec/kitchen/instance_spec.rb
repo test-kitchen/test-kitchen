@@ -1156,6 +1156,85 @@ describe Kitchen::Instance do
       end
     end
 
+    it "reads the snapshot under the Core lock while the driver owns its lifecycle lock" do
+      store = state_file
+      store.write(my_id: "stale")
+      locked = false
+      store.define_singleton_method(:with_publication_lock) do |&block|
+        locked = true
+        write(my_id: "current")
+        block.call
+      ensure
+        locked = false
+      end
+      driver.define_singleton_method(:with_instance_lifecycle) do |&block|
+        raise "nested lifecycle lock" if @held
+
+        @held = true
+        block.call
+      ensure
+        @held = false
+      end
+      driver.define_singleton_method(:package) do |state|
+        with_instance_lifecycle { [locked, state.fetch(:my_id)] }
+      end
+
+      _(instance.package_action).must_equal [true, "current"]
+      _(locked).must_equal false
+    end
+
+    %i{create converge setup destroy}.each do |phase|
+      it "revokes publication before a failed pre_#{phase} hook without rewriting history" do
+        state_file.write(last_action: "verify", last_action_id: "pass")
+        opts[:lifecycle_hooks] = Kitchen::LifecycleHooks.new({ :"pre_#{phase}" => ["change guest"] }, state_file)
+        Kitchen::LifecycleHook::Local.any_instance.expects(:run_command).raises(IOError, "interrupted")
+        driver.expects(:publish).never
+
+        _ { instance.public_send(phase) }.must_raise IOError
+        _(state_file.read.values_at(:last_action, :last_action_id)).must_equal %w{verify pass}
+        _ { instance.publish }.must_raise Kitchen::ActionFailed
+      end
+    end
+
+    %i{pre_destroy finally_destroy}.each do |hook|
+      it "keeps publication disabled after #{hook} runs despite a driver veto" do
+        state_file.write(last_action: "verify")
+        opts[:lifecycle_hooks] = Kitchen::LifecycleHooks.new({ hook => ["change guest"] }, state_file)
+        Kitchen::LifecycleHook::Local.any_instance.expects(:run_command)
+        driver.expects(:destroy).raises(Kitchen::ManagedVMLifecycle::StateUnchanged, "pending")
+        driver.expects(:publish).never
+
+        _ { instance.destroy }.must_raise Kitchen::ManagedVMFailure
+        _ { instance.publish }.must_raise Kitchen::ActionFailed
+      end
+    end
+
+    it "preserves the pass when all cleanup hooks are filtered out and the driver vetoes" do
+      original = { last_action: "verify", last_action_id: "pass" }
+      state_file.write(original)
+      skipped = [{ local: "change guest", excludes: [platform.name] }]
+      opts[:lifecycle_hooks] = Kitchen::LifecycleHooks.new({ pre_destroy: skipped, finally_destroy: skipped }, state_file)
+      Kitchen::LifecycleHook::Local.any_instance.expects(:run_command).never
+      driver.expects(:destroy).raises(Kitchen::ManagedVMLifecycle::StateUnchanged, "pending")
+
+      _ { instance.destroy }.must_raise Kitchen::ManagedVMFailure
+      _(state_file.read).must_equal original
+    end
+
+    it "does not roll back a driver checkpoint on a refused destroy" do
+      state_file.write(last_action: "verify")
+      store = state_file
+      driver.define_singleton_method(:destroy) do |state|
+        store.write(state.merge(recovery: "pending"))
+        raise Kitchen::ManagedVMLifecycle::StateUnchanged, "stop"
+      end
+      driver.expects(:publish).never
+
+      _ { instance.destroy }.must_raise Kitchen::ManagedVMFailure
+      _(state_file.read[:recovery]).must_equal "pending"
+      _ { instance.publish }.must_raise Kitchen::ActionFailed
+    end
+
     describe "#publish" do
       it "publishes a verified instance without changing its lifecycle state" do
         state_file.write(last_action: "verify")
