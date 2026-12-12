@@ -13,6 +13,8 @@ module Kitchen
       VERSION = /\A\d{1,9}\.\d{1,9}\.\d{1,9}\z/
       VARIANT = /\A[a-z0-9][a-z0-9_]{0,79}\z/
       UPLOAD_PATH = %r{\A/api/v2/upload/[a-f0-9]{64}\z}
+      MAX_ARCHIVE_BYTES = 32 * 1024**3
+      UPLOAD_READ_TIMEOUT = 36 * 60
 
       def initialize(url:, box:, version:, token:, provider:, architecture:)
         @origin = registry_origin(url)
@@ -53,7 +55,14 @@ module Kitchen
         request_json(Net::HTTP::Post, "/api/v2/boxes", "prepare the box", box: { username: namespace, name: name })
         release = request_json(Net::HTTP::Post, "#{@box_path}/versions", "prepare the release", version: { version: @version })
         status = release["status"]
-        return status if release["version"] == @version && (status == "unreleased" || (resume && status == "active"))
+        if release["version"] == @version && (status == "unreleased" || (resume && status == "active"))
+          variants = release_variants(release)
+          if status == "unreleased" && variants.any? && (!resume || variants.length != 1 || !own_variant?(variants.first))
+            raise ActionFailed, "Cinc Boxes draft already has a variant. Choose a new publish version."
+          end
+
+          return status
+        end
 
         raise ActionFailed, "Cinc Boxes release #{@box} #{@version} must be a draft. Choose a new version for a published release."
       end
@@ -64,6 +73,7 @@ module Kitchen
         validate_fingerprint(checksum, bytes)
         unless active
           upload(archive, bytes, checksum, &progress)
+          validate_release_candidate(checksum)
           progress&.call("Upload accepted. Publishing Cinc Boxes release #{@box} #{@version}")
           request_json(Net::HTTP::Put, "#{@version_path}/release", "publish the release")
         end
@@ -122,6 +132,34 @@ module Kitchen
         unless checksum.is_a?(String) && checksum.match?(/\A[a-f0-9]{64}\z/) && bytes.is_a?(Integer) && bytes > 0
           raise ActionFailed, "Cinc Boxes requires a SHA-256 checksum and a positive archive size"
         end
+        if bytes > MAX_ARCHIVE_BYTES
+          raise ActionFailed, "Cinc Boxes archives cannot exceed 32 GiB"
+        end
+      end
+
+      def release_variants(release)
+        variants = release["providers"]
+        return variants if variants.is_a?(Array) && variants.all?(Hash)
+
+        raise ActionFailed, "Cinc Boxes returned an invalid draft variant list"
+      end
+
+      def own_variant?(variant)
+        variant.values_at("name", "architecture") == [@provider, @architecture]
+      end
+
+      def validate_release_candidate(checksum)
+        box = request_json(Net::HTTP::Get, @box_path, "check the draft before release")
+        release = Array(box["versions"]).find { |entry| entry.is_a?(Hash) && entry["version"] == @version }
+        if release && release["status"] == "unreleased"
+          variants = release_variants(release)
+          variant = variants.first
+          if variants.length == 1 && own_variant?(variant) &&
+              variant.values_at("checksum_type", "checksum") == ["sha256", checksum]
+            return
+          end
+        end
+        raise ActionFailed, "Cinc Boxes draft changed before release. Use a dedicated box version."
       end
 
       def upload(archive, bytes, checksum, &progress)
@@ -139,7 +177,7 @@ module Kitchen
           put.content_length = bytes
           put.body_stream = file
           progress&.call("Uploading the #{@provider} box to #{@origin.origin} (#{bytes} bytes)")
-          request(put, "upload the archive")
+          request(put, "upload the archive", read_timeout: UPLOAD_READ_TIMEOUT)
         end
       end
 
@@ -179,12 +217,12 @@ module Kitchen
         raise ActionFailed, "Cinc Boxes returned invalid JSON while attempting to #{description}", cause: nil
       end
 
-      def request(message, description, &block)
+      def request(message, description, read_timeout: 120, &block)
         http = Net::HTTP.new(@origin.hostname, @origin.port)
         http.use_ssl = true
         http.verify_mode = OpenSSL::SSL::VERIFY_PEER
         http.open_timeout = 15
-        http.read_timeout = 120
+        http.read_timeout = read_timeout
         http.write_timeout = 120
         http.max_retries = 0
         response = http.request(message, &block)

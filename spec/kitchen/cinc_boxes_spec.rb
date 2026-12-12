@@ -51,6 +51,7 @@ describe Kitchen::Box::CincBoxes do
       _(message["Authorization"]).must_be_nil
     end
     if message.path == @upload
+      _(http.read_timeout).must_be :>, 35 * 60
       _(message.content_type).must_equal "application/octet-stream"
       _(message.content_length).must_equal @payload.bytesize
       _(message.body).must_be_nil
@@ -73,9 +74,9 @@ describe Kitchen::Box::CincBoxes do
     response
   end
 
-  def prepare(status = "unreleased", version: "1.2.3")
+  def prepare(status = "unreleased", version: "1.2.3", providers: [])
     reply("POST", "/api/v2/boxes")
-    reply("POST", "/api/v2/box/test/linux/versions", { version: version, status: status })
+    reply("POST", "/api/v2/box/test/linux/versions", { version: version, status: status, providers: providers })
   end
 
   def upload(provider: "utm", architecture: "arm64", url: @origin + @upload)
@@ -83,7 +84,12 @@ describe Kitchen::Box::CincBoxes do
     reply("PUT", path)
     reply("GET", "#{path}/upload", { upload_path: url })
     reply("PUT", @upload)
+    draft(providers: [{ name: provider, architecture: architecture, checksum_type: "sha256", checksum: @checksum }])
     reply("PUT", "#{@release}/release", { version: "1.2.3", status: "active" })
+  end
+
+  def draft(providers:)
+    reply("GET", "/api/v2/box/test/linux", { versions: [{ version: "1.2.3", status: "unreleased", providers: providers }] })
   end
 
   def metadata(box: "test/linux", version: "1.2.3", status: "active", **attributes)
@@ -150,6 +156,31 @@ describe Kitchen::Box::CincBoxes do
     assert_raises(Kitchen::ActionFailed) { client.prepare(resume: true) }
     prepare("revoked")
     assert_raises(Kitchen::ActionFailed) { client.prepare(resume: true) }
+  end
+
+  it "resumes only its own variant on an occupied draft" do
+    prepare(providers: [{ name: "utm", architecture: "arm64" }])
+    assert_raises(Kitchen::ActionFailed) { client.prepare(resume: false) }
+    _(client.prepare(resume: true)).must_equal "unreleased"
+    prepare(providers: [{ name: "virtualbox", architecture: "arm64" }])
+    assert_raises(Kitchen::ActionFailed) { client.prepare(resume: true) }
+  end
+
+  it "does not release a draft with extra variants or different bytes" do
+    own = { name: "utm", architecture: "arm64", checksum_type: "sha256", checksum: @checksum }
+    upload
+    [[own, { name: "virtualbox", architecture: "arm64" }], [own.merge(checksum: "f" * 64)]].each do |providers|
+      draft(providers: providers)
+      assert_raises(Kitchen::ActionFailed) { client.publish(@archive.path, active: false, checksum: @checksum) }
+      _(@requests.last).must_equal ["GET", "/api/v2/box/test/linux"]
+    end
+    _(@requests).wont_include ["PUT", "#{@release}/release"]
+  end
+
+  it "refuses an oversized archive before requesting an upload grant" do
+    File.stubs(:size).with(@archive.path).returns(32 * 1024**3 + 1)
+    assert_raises(Kitchen::ActionFailed) { client.publish(@archive.path, active: false, checksum: @checksum) }
+    _(@requests).must_be_empty
   end
 
   it "reconciles a lost release response by checking the retained archive without a second upload" do
