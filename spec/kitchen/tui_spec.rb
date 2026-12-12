@@ -147,6 +147,25 @@ describe Kitchen::TUI do
     assert_includes @app.output, "5 findings across 3 package groups"
   end
 
+  it "renders fixes with unknown packages and distinguishes unavailable results" do
+    complete_setup
+    report = { artifact: { id: "test" }, scan: { status: "completed" },
+               findings: [{}, { affected_packages: nil }, { affected_packages: [] }].map do |fields|
+                 fields.merge(severity: "high", fix_available: true)
+               end }
+    @project.stubs(:reap).returns(["publish status", stub(success?: true), JSON.generate(report)])
+    @app.refresh
+    assert_equal report, @app.release_report
+    assert_includes @app.output, "Upgrade the affected packages"
+    %w{pending unavailable}.each do |status|
+      report[:scan][:findings_status] = status
+      report[:findings] = nil
+      @project.stubs(:reap).returns(["publish status", stub(success?: true), JSON.generate(report)])
+      @app.refresh
+      assert_includes @app.output, status
+    end
+  end
+
   it "reads the full release report from a subprocess apart from diagnostics" do
     output = "x" * 131_073
     command = 'warn "driver diagnostic"; print "x" * 131_073'

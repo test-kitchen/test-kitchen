@@ -40,6 +40,45 @@ describe "Artifact publication across Kitchen invocations" do
     YAML.safe_load_file(File.join(@root, ".kitchen", "demo-local.yml"))
   end
 
+  it "preserves every instance log on successful and failed status queries" do
+    directory = File.join(@root, ".kitchen", "logs")
+    FileUtils.mkdir_p(directory)
+    logs = %w{local other}.product(%w{log ndjson}).to_h do |platform, extension|
+      path = File.join(directory, "demo-#{platform}.#{extension}")
+      File.write(path, "original #{platform} #{extension}")
+      [path, File.binread(path)]
+    end
+    command = %w{publish status}
+    options = %w{--artifact-id=test --json}
+    refute kitchen(*command, "demo-local", *options).last.success?
+    logs.each { |path, original| assert_equal original, File.binread(path) }
+    File.open(@driver, "a") do |file|
+      file.write(<<~'DRIVER')
+        class Kitchen::Driver::Dummy
+          def release_status(id)
+            info("reading artifact")
+            raise Kitchen::UserError, "lookup failed" if id == "fail"
+
+            { artifact: { id: id }, scan: { status: "completed" },
+              findings: [{ severity: "high", score: 0.0, fix_available: true, affected_packages: nil }] }
+          end
+        end
+      DRIVER
+    end
+    %w{missing demo}.each do |target|
+      refute kitchen(*command, target, *options).last.success?
+    end
+    refute kitchen(*command, "demo-local", "--artifact-id=fail").last.success?
+    stdout, stderr, status = kitchen(*command, "demo-local", *options, "--no-log-overwrite")
+    assert status.success?, stderr
+    assert_includes stderr, "reading artifact"
+    assert_equal 0.0, JSON.parse(stdout).fetch("findings").first.fetch("score")
+    output, error, status = kitchen(*command, "demo-local", "--artifact-id=test")
+    assert status.success?, error
+    assert_includes output, "Upgrade the affected packages"
+    logs.each { |path, original| assert_equal original, File.binread(path) }
+  end
+
   %w{pre_verify post_verify finally_verify}.each do |hook|
     it "blocks publication after failed #{hook} until the same source passes again" do
       assert kitchen("verify", "demo-local").last.success?

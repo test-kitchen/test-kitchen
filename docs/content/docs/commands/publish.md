@@ -38,7 +38,8 @@ kitchen publish status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0
 
 The instance selector chooses the driver and its credentials. Supply the
 artifact ID from the current or an earlier release. This is a read-only check
-you can run after destroying the source instance.
+you can run after destroying the source instance. It preserves existing instance
+logs and sends diagnostics to stderr so that JSON output can be piped to other tools.
 
 In `kitchen tui`, open **Actions** for an instance whose driver supports release
 reporting and press **r** to enter the same artifact ID.
