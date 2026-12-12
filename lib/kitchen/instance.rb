@@ -395,7 +395,7 @@ module Kitchen
     end
 
     def publish_verified(state)
-      unless state[:last_action] == "verify" && state[:last_error].nil?
+      unless state[:last_action] == "verify" && state[:last_error].nil? && !state[:verification_in_progress]
         raise ActionFailed, "Run kitchen verify successfully before publishing"
       end
 
@@ -506,6 +506,11 @@ module Kitchen
 
         ManagedVMLifecycle.validate_owner!(state, adapter ? driver.class.name : nil)
         FSM.actions(state[:last_action], desired).each do |transition|
+          if transition == :verify
+            result = verify_action(adapter)
+            next
+          end
+
           @lifecycle_hooks.run_with_hooks(transition, state_file) do
             result = adapter ? send("#{transition}_action", adapter) : send("#{transition}_action")
           end
@@ -581,8 +586,11 @@ module Kitchen
     # @api private
     def verify_action(adapter = nil)
       elapsed = action(:verify, managed: !!adapter) do |state|
-        banner "Verifying #{to_str}..."
-        verifier.call(state)
+        # Commit success only after the post and finally hooks have returned.
+        @lifecycle_hooks.run_with_hooks(:verify, state_file) do
+          banner "Verifying #{to_str}..."
+          verifier.call(state)
+        end
       end
       with_current_action_metadata(:verify) do
         info("Finished verifying #{to_str} #{Util.duration(elapsed.real)}.")
@@ -799,6 +807,11 @@ module Kitchen
           unless %i{create destroy}.include?(what)
             ManagedVMLifecycle.validate_guest!(state, instance.name)
           end
+          # A second process must not publish an earlier pass while we reverify.
+          if what == :verify && state[:last_action] == "verify"
+            state[:verification_in_progress] = true
+            persist_state(state, what, managed)
+          end
           elapsed = Benchmark.measure do
             synchronize_or_call(what, state, &block)
           end
@@ -891,6 +904,7 @@ module Kitchen
       end
 
       def record_attempt(state, what, action_id, session_id)
+        state.delete(:verification_in_progress) if what == :verify
         state[:instance_session_id] = session_id
         state[:last_attempted_action] = what.to_s
         state[:last_action_id] = action_id

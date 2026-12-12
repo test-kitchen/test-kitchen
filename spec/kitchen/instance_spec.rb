@@ -1122,6 +1122,14 @@ describe Kitchen::Instance do
         _ { instance.build }.must_raise Kitchen::ActionFailed
       end
 
+      it "retains the failed teardown without publishing again" do
+        driver.expects(:destroy).twice.returns(nil).then.raises(Kitchen::ActionFailed, "cleanup failed")
+        driver.expects(:publish).once
+        _ { instance.build }.must_raise Kitchen::InstanceFailure
+        _(state_file.read[:last_attempted_action]).must_equal "destroy"
+        _ { instance.publish }.must_raise Kitchen::ActionFailed
+      end
+
       it "keeps a replacement instance created during publication" do
         driver.expects(:destroy).once
         replacement = { last_action: "create", instance_session_id: "replacement" }
@@ -1142,6 +1150,25 @@ describe Kitchen::Instance do
 
         _(instance.publish).must_equal "artifact"
         _(state_file.read).must_equal({ last_action: "verify" })
+      end
+
+      it "refuses an earlier pass while the next verification is running" do
+        state_file.write(last_action: "verify")
+        driver.expects(:publish).never
+        subject = instance
+        lifecycle_hooks.define_singleton_method(:run_with_hooks) do |*, &block|
+          subject.publish
+          block.call
+        end
+        _ { instance.verify }.must_raise Kitchen::InstanceFailure
+      end
+
+      it "allows a retry after an upload failure without another verification" do
+        state_file.write(last_action: "verify", instance_session_id: "source")
+        driver.expects(:publish).twice.raises(Kitchen::ActionFailed, "upload failed").then.returns("artifact")
+        _ { instance.publish }.must_raise Kitchen::ActionFailed
+        _(instance.publish).must_equal "artifact"
+        _(state_file.read[:instance_session_id]).must_equal "source"
       end
 
       it "requires a successful verification, including after a failed reverify" do
