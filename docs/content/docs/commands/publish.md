@@ -12,6 +12,11 @@ verification. The driver must implement the [publish hook](/docs/reference/curre
 It decides what artifact to produce, how to prepare the image, and where to make
 the result available. Check its documentation for any separate sharing steps.
 
+For drivers that publish to Cinc Boxes, reserve the exact box version for one
+publisher and variant. Cinc Boxes activates the whole version together. Use a
+separate version or box name for another Kitchen publisher and avoid editing the
+draft concurrently.
+
 ```bash
 kitchen test default-ubuntu-2404 --destroy=never
 kitchen publish default-ubuntu-2404
