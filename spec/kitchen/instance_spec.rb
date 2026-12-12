@@ -1131,7 +1131,8 @@ describe Kitchen::Instance do
         Kitchen::LifecycleHook::Local.any_instance.expects(:run_command).twice.returns(nil).then.raises(IOError, "stop")
         driver.expects(:publish).once
         _ { instance.build }.must_raise IOError
-        _ { instance.publish }.must_raise Kitchen::ActionFailed
+        error = _ { instance.publish }.must_raise Kitchen::ActionFailed
+        _(error.message).must_include "kitchen destroy"
         _(state_file.read[:my_id]).wont_be_nil
       end
 

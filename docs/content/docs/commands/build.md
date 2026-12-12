@@ -26,7 +26,9 @@ leaves the source instance available for troubleshooting. After fixing the failu
 the instance if needed and retry with [`kitchen publish`](/docs/commands/publish). Use
 [`kitchen destroy`](/docs/commands/destroy) when you are done with the source.
 
-Run one Kitchen command at a time against a given instance while a build is in progress.
+Run one Kitchen command at a time against a given instance. Kitchen rejects
+overlapping lifecycle and publication commands for the same instance. If the
+artifact was published but teardown failed, use `kitchen destroy` to retry cleanup.
 
 After the build, follow the driver's sharing steps and
 [check the published artifact](/docs/commands/publish/#check-the-published-artifact).

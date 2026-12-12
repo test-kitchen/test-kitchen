@@ -132,7 +132,7 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def create
-      transition_to(:create)
+      state_file.with_publication_lock { transition_to(:create) }
     end
 
     # Converges this running instance.
@@ -143,7 +143,7 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def converge
-      transition_to(:converge)
+      state_file.with_publication_lock { transition_to(:converge) }
     end
 
     # Sets up this converged instance for suite tests.
@@ -154,7 +154,7 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def setup
-      transition_to(:setup)
+      state_file.with_publication_lock { transition_to(:setup) }
     end
 
     # Verifies this set up instance by executing suite tests.
@@ -176,7 +176,7 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def destroy
-      transition_to(:destroy)
+      state_file.with_publication_lock { transition_to(:destroy) }
     end
 
     # Tests this instance by creating, converging and verifying. If this
@@ -197,14 +197,14 @@ module Kitchen
       begin
         elapsed = Benchmark.measure do
           banner "Cleaning up any prior instances of #{to_str}"
-          destroy
+          transition_to(:destroy)
           logger.with_metadata(test_outcome: "running") { banner "Testing #{to_str}" }
           transition_to(:verify)
-          destroy if destroy_mode == :passing
+          transition_to(:destroy) if destroy_mode == :passing
         end
         info "Finished testing #{to_str} #{Util.duration(elapsed.real)}."
       ensure
-        destroy if destroy_mode == :always
+        transition_to(:destroy) if destroy_mode == :always
       end
       record_test_outcome("passed", :info, "Test passed on instance #{to_str}.")
       self
@@ -403,8 +403,11 @@ module Kitchen
     end
 
     def publish_verified(state)
-      unless state[:last_action] == "verify" && state[:last_error].nil? &&
-          !state[:verification_in_progress] && !state[:publication_cleanup_pending]
+      if state[:publication_cleanup_pending]
+        raise ActionFailed, "Already published. Run kitchen destroy to finish cleanup before building a new source"
+      end
+
+      unless state[:last_action] == "verify" && state[:last_error].nil? && !state[:verification_in_progress]
         raise ActionFailed, "Run kitchen verify successfully before publishing"
       end
 

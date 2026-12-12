@@ -85,7 +85,7 @@ describe "Artifact publication across Kitchen invocations" do
   it "excludes publication and verification while another process owns the source" do
     assert kitchen("verify", "demo-local").last.success?
     Kitchen::StateFile.new(@root, "demo-local").with_publication_lock do
-      %w{publish verify build}.each do |command|
+      %w{publish verify build create converge setup destroy}.each do |command|
         _, error, status = kitchen(command, "demo-local")
         refute status.success?
         assert_includes error, "already running"
