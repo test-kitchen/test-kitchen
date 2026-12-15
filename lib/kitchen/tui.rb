@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "base64" unless defined?(Base64)
 require "date" unless defined?(Date)
 require "json" unless defined?(JSON)
 require "time" unless defined?(Time.iso8601)
@@ -18,7 +19,7 @@ module Kitchen
 
     attr_reader :project, :screen, :cursor, :marked, :filter, :run_id, :offset,
       :horizontal, :wrap, :expanded, :follow, :notice, :prompt, :query,
-      :plan, :output, :recipe, :highlight, :page, :configuration, :brief, :release_report
+      :plan, :output, :recipe, :highlight, :page, :configuration, :brief, :release_report, :share_preview
 
     def self.clean(text)
       text.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
@@ -136,6 +137,17 @@ module Kitchen
       runs.find { |candidate| candidate.id == run_id }
     end
 
+    def diagnostic_command
+      name = focused_instance&.name
+      return unless project.instances.one? { |instance| instance.name == name }
+
+      FailureGuidance.command(name)
+    end
+
+    def guidance_summary
+      FailureGuidance::SUMMARIES[run&.guidance]
+    end
+
     def spinner
       SPINNER[(Process.clock_gettime(Process::CLOCK_MONOTONIC) * 9).to_i % SPINNER.size]
     end
@@ -225,6 +237,7 @@ module Kitchen
       when :matrix then matrix_key(key)
       when :log then log_key(key)
       when :brief then brief_key(key)
+      when :share_preview then share_preview_key(key)
       when :plan then plan_key(key)
       when :setup then setup_key(key)
       when :actions then actions_key(key)
@@ -330,6 +343,9 @@ module Kitchen
 
     def brief_key(key)
       case key
+      when "d" then copy_text(diagnostic_command, "diagnostic command")
+      when "r" then copy_text(run&.invocation_id, "run ID")
+      when "s" then preview_share
       when "enter", "l"
         @screen = :log
         @offset = 0
@@ -341,6 +357,43 @@ module Kitchen
       when "i" then open_config(focused_instance)
       else detail_key(key)
       end
+    end
+
+    def preview_share
+      return unless run&.failure
+
+      event = run.failed_event
+      summary = guidance_summary || "Kitchen recorded a failure. Review the full log locally for details."
+      fields = ["Test Kitchen failure brief"]
+      fields << "Run ID: #{run.invocation_id}" if run.invocation_id
+      fields << "Failed phase: #{event.phase}" if FailureGuidance::PHASES.include?(event.phase)
+      fields << summary
+      command = diagnostic_command
+      fields << "Check the current instance: #{command}" if command
+      @share_preview = fields.join("\n").freeze
+      @brief_offset = @offset
+      @offset = 0
+      @screen = :share_preview
+    end
+
+    def share_preview_key(key)
+      case key
+      when "enter" then copy_text(share_preview, "failure brief")
+      when "esc"
+        @screen = :brief
+        @offset = @brief_offset
+        @share_preview = nil
+      else detail_key(key)
+      end
+    end
+
+    def copy_text(value, description)
+      return @notice = "No #{description} available" unless value
+
+      # OSC 52 sends text to the clipboard of the terminal displaying Kitchen.
+      $stdout.write("\e]52;c;#{Base64.strict_encode64(value)}\a")
+      $stdout.flush
+      @notice = "Sent #{description} to the terminal clipboard"
     end
 
     def log_key(key)

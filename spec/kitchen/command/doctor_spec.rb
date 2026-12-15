@@ -33,6 +33,30 @@ describe Kitchen::Command::Doctor do
     capture_io { command.call }
   end
 
+  it "uses the exact target and reports a failing live diagnosis" do
+    named_all = mock("literal all")
+    named_all.stubs(:name).returns("all")
+    named_all.expects(:doctor_action).never
+    named_all.expects(:doctor_live_action).returns(true)
+    error = _ { doctor([healthy, named_all], exact: true) }.must_raise SystemExit
+    _(error.status).must_equal 1
+  end
+
+  it "does not fall back to matching another instance" do
+    another = mock("similar instance")
+    another.stubs(:name).returns("all-extra")
+    _(proc { doctor([another], exact: true) }).must_raise Kitchen::UserError
+  end
+
+  it "rejects duplicate exact instance names without contacting either instance" do
+    targets = Array.new(2) { mock("ambiguous").tap { |target| target.stubs(:name).returns("all") } }
+    targets.each { |target| target.expects(:doctor_live_action).never }
+
+    error = _ { doctor(targets, exact: true) }.must_raise Kitchen::UserError
+
+    _(error.message).must_include "Multiple instances"
+  end
+
   it "doctors the remaining instances after one reports a problem" do
     sick = stub(name: "sick", doctor_action: true)
     later = mock("later")

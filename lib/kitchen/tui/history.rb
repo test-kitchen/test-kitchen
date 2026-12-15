@@ -2,6 +2,7 @@
 
 require "json" unless defined?(JSON)
 require "time" unless defined?(Time.zone_offset)
+require_relative "../failure_guidance"
 
 module Kitchen
   class TUI
@@ -10,12 +11,13 @@ module Kitchen
       Event = Data.define(:time, :phase, :level, :message, :action_id, :test_outcome)
 
       class Run
-        attr_reader :id, :events, :phases, :failure, :timings
+        attr_reader :id, :events, :phases, :failure, :timings, :invocation_id
 
         def initialize(id, instance)
           @id = id
           @instance = instance
           @events = []
+          @guidance = {}
           @phases = {}
           @timings = {}
           @started = {}
@@ -31,6 +33,26 @@ module Kitchen
           @failure ||= @events.size if event.test_outcome == "failed"
           @finished ||= event.message.start_with?("Finished testing <#{@instance}> ")
           @events << event
+        end
+
+        def record_invocation(event)
+          raw_id = event["kitchen_run_id"]
+          @invocation_id = raw_id if raw_id.is_a?(String) && raw_id == id &&
+            event["instance"] == @instance && FailureGuidance::UUID.match?(raw_id)
+        end
+
+        def record_guidance(event)
+          action_id = event["action_id"]
+          code = FailureGuidance.from_event(event, instance: @instance, run_id: id, action_id:)
+          return unless code
+
+          key = [event["action"], action_id]
+          @guidance[key] ||= code
+        end
+
+        def guidance
+          event = failed_event
+          @guidance[[event.phase, event.action_id]] if event
         end
 
         def status
@@ -156,17 +178,23 @@ module Kitchen
           return
         end
 
-        instance = @instance || data["instance"]
+        recorded_instance = data["instance"]
+        return if @instance && recorded_instance && recorded_instance != @instance
+
+        instance = @instance || recorded_instance
         return unless instance
 
         id = data["kitchen_run_id"] || data["instance_session_id"] || "unassigned"
         id = TUI.clean(id)
+        runs = (@runs[instance] ||= {})
+        run = (runs[id] ||= Run.new(id, instance))
+        run.record_guidance(data) if data.key?("failure_guidance")
+        run.record_invocation(data)
         event = Event.new(
           TUI.inline(data["timestamp"]), TUI.inline(data["action"]), TUI.inline(data["level"]),
           TUI.clean(data["message"]), TUI.inline(data["action_id"]), data["test_outcome"]
         )
-        runs = (@runs[instance] ||= {})
-        (runs[id] ||= Run.new(id, instance)).append(event)
+        run.append(event)
       rescue JSON::ParserError
         @invalid += 1
       end

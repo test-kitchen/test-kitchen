@@ -192,7 +192,7 @@ module Kitchen
       end
 
       def arguments(action, targets, options)
-        return [action, *options, "--exact", "--", *targets] if action == "test"
+        return [action, *options, "--exact", "--", *targets] if action == "test" || (action == "doctor" && targets.one?)
 
         [*action.split, self.class.selector(targets), *options]
       end

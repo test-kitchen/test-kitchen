@@ -16,6 +16,7 @@
 # limitations under the License.
 
 require_relative "base"
+require_relative "../version"
 
 module Kitchen
   module Verifier
