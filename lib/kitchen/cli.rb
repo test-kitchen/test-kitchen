@@ -284,7 +284,8 @@ module Kitchen
     #   all instances when empty
     # @return [void]
     def doctor(*args)
-      update_config!
+      log_overwrite = options[:exact] ? false : options[:log_overwrite]
+      update_config!(log_overwrite:)
       perform("doctor", "doctor", args)
     end
 

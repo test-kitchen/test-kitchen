@@ -11,6 +11,7 @@ module Kitchen
     RUN = {
       run_id_file: { desc: "Write the invocation ID and start details as JSON to this path" },
       retain_runs: { type: :boolean, desc: "Keep the latest run and last failed run locally" },
+      failure_guidance: { type: :boolean, hide: true, desc: "Print actionable failure guidance" },
     }.freeze
     COMMANDS = {
       list: {
@@ -46,7 +47,10 @@ module Kitchen
         follow: { aliases: "-f", type: :boolean, desc: "Follow the structured log file" },
       },
       snapshot_export: {},
-      doctor: { all: { aliases: "-a", desc: "Check all instances" } },
+      doctor: {
+        all: { aliases: "-a", desc: "Check all instances" },
+        exact: { type: :boolean, hide: true, desc: "Check exactly one named instance, including live diagnostics" },
+      },
       exec: { command: { aliases: "-c", desc: "execute via ssh" } },
     }.freeze
 

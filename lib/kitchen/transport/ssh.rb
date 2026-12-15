@@ -17,6 +17,7 @@
 
 require_relative "../../kitchen"
 require_relative "../util"
+require_relative "../failure_guidance"
 
 require "fileutils" unless defined?(FileUtils)
 require "net/ssh" unless defined?(Net::SSH)
@@ -107,6 +108,18 @@ module Kitchen
         end
       end
 
+      # Authenticate once without running a remote command.
+      def doctor_connection(state, timeout:)
+        data = config.to_hash.merge(state)
+        return :skipped if data[:hostname].to_s.empty?
+
+        options = connection_options(data.merge(connection_timeout: timeout))
+        options[:logger] = ::Logger.new(nil)
+        options[:non_interactive] = true
+        Connection.new(options).authenticate
+        :passed
+      end
+
       # (see Base#cleanup!)
       def cleanup!
         if @connection
@@ -130,6 +143,18 @@ module Kitchen
         def initialize(config = {})
           super(config)
           @session = nil
+        end
+
+        def authenticate
+          if ssh_gateway
+            gateway = Net::SSH::Gateway.new(ssh_gateway, ssh_gateway_username, options.merge(port: ssh_gateway_port))
+            gateway.ssh(hostname, username, options) { true }
+          else
+            session(retries: 1)
+          end
+        ensure
+          gateway&.shutdown!
+          close
         end
 
         # (see Base::Connection#close)
@@ -394,7 +419,7 @@ module Kitchen
             retry
           else
             logger.warn("[SSH] connection failed, terminating (#{e.inspect})")
-            raise SshFailed, "SSH session could not be established"
+            raise FailureGuidance.mark(SshFailed.new("SSH session could not be established"), "ssh_connection")
           end
         end
 

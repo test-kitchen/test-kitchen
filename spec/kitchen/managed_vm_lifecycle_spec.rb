@@ -111,6 +111,16 @@ describe Kitchen::ManagedVMLifecycle do
     )
   end
 
+  it "identifies a provider lookup failure raised while creating a managed VM" do
+    @adapter.create_result = nil
+    @adapter.expects(:lookup).raises(Kitchen::ActionFailed, "provider inventory unavailable")
+
+    error = _ { instance.create }.must_raise Kitchen::ManagedVMFailure
+
+    _(Kitchen::FailureGuidance.code_for(error)).must_equal "vm_lookup"
+    _(@state_file.read.dig(:managed_vm, :current, :locator)).must_equal "planned-vm"
+  end
+
   it "saves the locator before create and the confirmed ID before boot" do
     @adapter.create_result = @adapter.lookup_result = "stable-id"
     @state_file.write(last_action: "destroy")
@@ -387,6 +397,20 @@ describe Kitchen::ManagedVMLifecycle do
     error = assert_raises(Kitchen::ManagedVMFailure) { target.destroy }
     _(error.message).must_include "Close the other process."
     _(target.status(probe: true).dig(:transport_probe, :reachable)).must_equal false
+  end
+
+  it "preserves checkpoint repair guidance when removal never reached the provider" do
+    @adapter.create_result = @adapter.lookup_result = "stable-id"
+    target = instance
+    target.create
+    @adapter.events.clear
+    @state_file.expects(:write_atomically).raises(Errno::EACCES)
+
+    error = _ { target.destroy }.must_raise Kitchen::ManagedVMFailure
+
+    _(error.message).must_include "Check permissions and free space"
+    _(Kitchen::FailureGuidance.code_for(error)).must_be_nil
+    _(@adapter.events).must_be_empty
   end
 
   it "resumes cleanup after a required remote pre-destroy hook ran before removal" do

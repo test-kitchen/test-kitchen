@@ -84,6 +84,27 @@ describe Kitchen::Command::RunAction do
     _(instance.cleaned?).must_equal true
   end
 
+  it "emits exact diagnostics for each classified failure only when requested" do
+    instances = %w{one two}.map do |name|
+      failure = Kitchen::ManagedVMFailure.new("original failure for #{name}")
+      RunActionInstance.new(name, Kitchen::FailureGuidance.mark(failure, "vm_lookup"))
+    end
+    statuses = [false, true].map do |enabled|
+      output, errors = capture_io do
+        command = RunActionDummy.new(concurrency: 2, failure_guidance: enabled)
+        exit_error = _ { Kitchen.with_friendly_errors { command.run_action(:create, instances) } }.must_raise SystemExit
+        _(exit_error.status).must_equal 20
+      end
+      [output, errors]
+    end
+    _(statuses.first.last).must_include "original failure for one"
+    %w{one two}.each do |name|
+      command = "kitchen doctor --exact -- #{name}"
+      _(statuses.first.last).wont_include command
+      _(statuses.last.last).must_include command
+    end
+  end
+
   it "runs the action when concurrency is zero" do
     instance = RunActionInstance.new("one")
 

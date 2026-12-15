@@ -33,6 +33,21 @@ describe Kitchen::Command::Doctor do
     capture_io { command.call }
   end
 
+  it "uses an exact target and runs the live check even if the existing check fails" do
+    named_all = mock("literal all")
+    named_all.stubs(:name).returns("all")
+    named_all.expects(:doctor_action).returns(true)
+    named_all.expects(:doctor_live_action).returns(false)
+    error = _ { doctor([healthy, named_all], exact: true) }.must_raise SystemExit
+    _(error.status).must_equal 1
+  end
+
+  it "does not fall back to matching another instance" do
+    another = mock("similar instance")
+    another.stubs(:name).returns("all-extra")
+    _(proc { doctor([another], exact: true) }).must_raise Kitchen::UserError
+  end
+
   it "doctors the remaining instances after one reports a problem" do
     sick = stub(name: "sick", doctor_action: true)
     later = mock("later")

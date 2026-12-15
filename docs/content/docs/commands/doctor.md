@@ -11,6 +11,7 @@ Checks an instance for common system and configuration problems and reports what
 
 ```bash
 kitchen doctor [INSTANCE|REGEXP|all]
+kitchen doctor --exact -- INSTANCE
 ```
 
 ### Examples
@@ -49,6 +50,24 @@ By default `kitchen doctor` checks **only the first matching instance**, to avoi
 Each plugin decides what is worth checking, so the depth of the report depends on which plugins you use. [kitchen-hetzner](/docs/drivers/hetzner), for example, reports cloud servers it created that no local state file knows about — orphans that would otherwise keep costing money unnoticed. A container driver will typically check that the daemon is running and reachable at the configured socket, one of the most common reasons a converge fails with an error that mentions nothing about the daemon.
 
 Plugins that do not implement a doctor check simply report nothing. A quiet run means no configured plugin found a problem it knows how to detect; it is not a guarantee that everything is correct.
+
+### Live diagnostics
+
+Use `kitchen doctor --exact -- INSTANCE` from the Kitchen project to check one
+current instance by name. This preserves the existing run logs. Kitchen checks
+the saved managed VM with the provider
+when supported, and checks SSH authentication without running a remote command
+when it has a guest to contact. A failed live check returns exit status 1 after
+the remaining checks finish.
+
+Interactive doctor invocations also run these checks. Existing non-interactive
+and CI invocations can request them explicitly with `--exact`.
+
+Pass `--failure-guidance` to a lifecycle command such as `kitchen test` to see a
+diagnostic for the failed instance. The TUI failure brief can copy the command,
+run ID or previewed brief separately. Clipboard writes require terminal
+support. Doctor checks the current instance, which may have changed since the
+recorded failure.
 
 ### Exit codes
 

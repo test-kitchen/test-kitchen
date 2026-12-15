@@ -707,6 +707,10 @@ module Kitchen
         write_event(severity, message, "log")
       end
 
+      def action_failure(message, guidance)
+        write_event(ERROR, message, "log", guidance:) if ERROR >= level
+      end
+
       # Appends raw stream output, emitting a structured event per complete
       # line.
       #
@@ -866,7 +870,7 @@ module Kitchen
         SEVERITY_NAMES.fetch(severity, "unknown")
       end
 
-      def write_event(severity, message, event_type)
+      def write_event(severity, message, event_type, guidance: nil)
         @mutex.synchronize do
           policy = Redaction.current
           metadata = @metadata_provider.call
@@ -880,6 +884,7 @@ module Kitchen
             progname: progname && policy.text(progname),
             sequence: next_sequence
           )
+          event[:failure_guidance] = guidance if guidance
           event.compact!
           # One writev rather than two writes: the log device is opened with
           # sync = true, so each call is a syscall.

@@ -452,6 +452,36 @@ describe Kitchen::TUI do
     assert_empty @project.instances
   end
 
+  it "previews the exact share text and keeps raw errors and unrelated guidance out" do
+    instance = complete_setup
+    path = instance.structured_log_path
+    run = "aabbccdd-0011-4233-8455-aabbccddeeff"
+    action = "11223344-aabb-4ccd-8899-001122334455"
+    emit(path, "secret@example.test", id: run, action:, phase: "converge", level: "error")
+    File.open(path, "a") do |file|
+      event = { instance: "other", kitchen_run_id: run, action_id: action, action: "converge",
+                event_type: "log", level: "error", message: "Converge failed on instance <default-local>.",
+                failure_guidance: "vm_cleanup" }
+      file.puts(JSON.generate(event))
+      file.puts(JSON.generate(event.merge(instance: "default-local", failure_guidance: "ssh_connection")))
+    end
+    @project.history(instance).refresh
+
+    @app.handle("l")
+    assert_equal :brief, @app.screen
+    assert_includes @app.guidance_summary, "SSH session"
+    assert_equal 2, @app.run.events.size
+    run_output, = capture_io { @app.handle("r") }
+    assert_equal "\e]52;c;#{Base64.strict_encode64(run)}\a", run_output
+    @app.handle("s")
+    assert_equal :share_preview, @app.screen
+    assert_includes @app.share_preview, "Failed phase: converge"
+    assert_includes @app.share_preview, "kitchen doctor --exact -- default-local"
+    refute_includes @app.share_preview, "secret@example.test"
+    copy_output, = capture_io { @app.handle("enter") }
+    assert_equal "\e]52;c;#{Base64.strict_encode64(@app.share_preview)}\a", copy_output
+  end
+
   it "opens the CLI-format brief and jumps to the same failure in the full log" do
     failed_history
     @app.handle("l")
@@ -487,7 +517,7 @@ describe Kitchen::TUI do
     emit(events, "TLS listener is closed", id: archived, level: "error")
     emit(events, "Verify failed on instance <default-local>.", id: archived, level: "error")
     File.write(File.join(directory, "run.json"), JSON.generate({
-      "run_id" => archived, "command" => "test", "selector" => "all", "started_at" => "2026-12-03T12:00:00Z", "result" => "failed",
+      "run_id" => archived, "command" => "test", "selector" => "all", "started_at" => "2026-12-03T12:00:00Z", "result" => "failed"
     }))
     @app.refresh
     @app.handle("l")

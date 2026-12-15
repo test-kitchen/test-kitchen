@@ -239,7 +239,13 @@ module Kitchen
         title, lines = case @app.screen
                        when :brief
                          report = @app.brief || "Brief report unavailable for this run."
-                         ["Failed run · #{@app.focused_instance.name}", report.lines.flat_map { |text| wrap(text.chomp, area.width - 1) }]
+                         command = @app.diagnostic_command
+                         guidance = [@app.guidance_summary, ("Check the current instance: #{command}" if command)].compact
+                         lines = (guidance + report.lines).flat_map { |text| wrap(text.chomp, area.width - 1) }
+                         ["Failed run · #{@app.focused_instance.name}", lines]
+                       when :share_preview
+                         lines = @app.share_preview.lines.flat_map { |text| wrap(text.chomp, area.width - 1) }
+                         ["Copy failure brief", lines]
                        when :plan then ["Run preview", plan_lines]
                        when :actions then ["Instance actions", action_lines]
                        when :config then ["Instance configuration", @app.configuration]
@@ -306,7 +312,9 @@ module Kitchen
                   " [ / ] Failures   [t] Follow   [z] Maximise   [b] Brief   [c] Compare   [a] Actions   [i] Config   [Tab] Instance   [Esc] Matrix"]
                when :brief
                  [" [Enter] Full log at failure   [↑↓] Scroll   [ / ] Failures",
-                  " [a] Actions   [i] Config   [Tab] Instance   [Esc] Matrix"]
+                  " [d] Copy doctor command   [r] Copy run ID   [s] Preview shareable brief   [Esc] Matrix"]
+               when :share_preview
+                 [" [Enter] Copy brief   [↑↓] Scroll   [Esc] Back"]
                when :release_status
                  if @app.prompt
                    [" [Enter] Apply   [Esc] Cancel"]

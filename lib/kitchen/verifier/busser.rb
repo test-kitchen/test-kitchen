@@ -19,6 +19,7 @@ require "base64" unless defined?(Base64)
 require "digest" unless defined?(Digest)
 
 require_relative "base"
+require_relative "../version"
 
 module Kitchen
   module Verifier

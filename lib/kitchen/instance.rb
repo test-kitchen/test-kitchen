@@ -23,6 +23,7 @@ require "time" unless defined?(Time.zone_offset)
 require_relative "instance_matrix"
 require_relative "logging"
 require_relative "managed_vm_lifecycle"
+require_relative "doctor_checks"
 
 module Kitchen
   # An instance of a suite running on a platform. A created instance may be a
@@ -290,6 +291,10 @@ module Kitchen
       [driver, provisioner, transport, verifier].map do |obj|
         obj.doctor(state_file.read)
       end.any?
+    end
+
+    def doctor_live_action
+      DoctorChecks.new(self, state_file).call
     end
 
     # Returns a Hash of configuration and other useful diagnostic information.
@@ -880,8 +885,14 @@ module Kitchen
       def log_failure(what, e)
         return if instance.logger.logdev.nil? && instance.logger.structured_logdev.nil?
 
+        message = failure_message(what)
+        code = FailureGuidance.code_for(e)
         [instance.logger.logdev, instance.logger.structured_logdev].compact.each do |logdev|
-          logdev.error(failure_message(what))
+          if code && logdev == instance.logger.structured_logdev
+            logdev.action_failure(message, code)
+          else
+            logdev.error(message)
+          end
           Error.formatted_trace(e).each { |line| logdev.error(line) }
         end
       end

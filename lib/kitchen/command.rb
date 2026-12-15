@@ -16,6 +16,7 @@
 # limitations under the License.
 
 require_relative "errors"
+require_relative "failure_guidance"
 require_relative "logging"
 
 module Kitchen
@@ -222,13 +223,29 @@ module Kitchen
       def run_action_in_thread(action, instance, *args)
         instance.public_send(action, *args)
       rescue Kitchen::InstanceFailure => e
+        summary = report_failure_guidance(instance, e)
+        e = e.exception("#{instance.name}: #{summary}") if summary && e.is_a?(Kitchen::ManagedVMFailure)
         record_action_error(e)
       rescue Kitchen::ActionFailed => e
+        report_failure_guidance(instance, e)
         new_error = Kitchen::ActionFailed.new("#{e.message} on #{instance.name}")
         new_error.set_backtrace(e.backtrace)
         record_action_error(new_error)
       ensure
         instance.cleanup!
+      end
+
+      def report_failure_guidance(instance, error)
+        return unless options[:failure_guidance]
+
+        summary = FailureGuidance::SUMMARIES[FailureGuidance.code_for(error)]
+        return unless summary
+
+        command = FailureGuidance.command(instance.name)
+        lines = ["#{instance.name}: #{summary}", "Run ID: #{Kitchen.run_id}"]
+        lines << "Check the current instance: #{command}" if command
+        @action_errors_mutex.synchronize { Kitchen.stderr_log(lines) }
+        summary
       end
 
       # Records an error raised by an action, synchronized across worker

@@ -1,4 +1,5 @@
 require_relative "errors"
+require_relative "failure_guidance"
 
 module Kitchen
   # Coordinates managed VM operations supplied by an opted-in driver.
@@ -76,12 +77,19 @@ module Kitchen
       records = load_records(state)
       if (record = records[:current])
         remove(record, state) unless record[:removed]
-        @adapter.cleanup(record) { checkpoint(state) }
+        cleanup(record, state)
       end
-      records.fetch(:cleanup).each { |retired| @adapter.cleanup(retired) { checkpoint(state) } }
+      records.fetch(:cleanup).each { |retired| cleanup(retired, state) }
     end
 
     private
+
+    def cleanup(record, state)
+      @adapter.cleanup(record) { checkpoint(state) }
+    rescue ActionFailed => e
+      FailureGuidance.mark(e, "vm_cleanup") unless e.is_a?(StateUnchanged)
+      raise
+    end
 
     def remove(record, state)
       if record[:ready]
@@ -94,14 +102,21 @@ module Kitchen
         record[:ready] = false
         record[:id] = id
         checkpoint(state)
-        removed = @adapter.remove(id, record) { checkpoint(state) }
-        unless removed == :absent || lookup(record, deleting: true) == :absent
-          raise ActionFailed, "The hypervisor did not confirm that the VM was deleted. Check the VM in the hypervisor."
-        end
+        confirm_removal(id, record, state)
       end
       record[:ready] = false
       record[:removed] = true
       checkpoint(state)
+    end
+
+    def confirm_removal(id, record, state)
+      removed = @adapter.remove(id, record) { checkpoint(state) }
+      return if removed == :absent || lookup(record, deleting: true) == :absent
+
+      raise ActionFailed, "The hypervisor did not confirm that the VM was deleted. Check the VM in the hypervisor."
+    rescue ActionFailed => e
+      FailureGuidance.mark(e, "vm_removal") unless e.is_a?(StateUnchanged) || FailureGuidance.code_for(e)
+      raise
     end
 
     def load_records(state)
@@ -137,6 +152,9 @@ module Kitchen
         remaining = deadline - monotonic_time
         sleep([remaining, LOOKUP_INTERVAL].min) if remaining > 0
       end
+    rescue ActionFailed => e
+      FailureGuidance.mark(e, "vm_lookup")
+      raise
     end
 
     def monotonic_time
@@ -153,7 +171,7 @@ module Kitchen
                 else
                   "The hypervisor did not confirm which VM belongs to this instance."
                 end
-      raise ActionFailed, "#{problem} Check the VM in the hypervisor."
+      raise FailureGuidance.mark(ActionFailed.new("#{problem} Check the VM in the hypervisor."), "vm_lookup")
     end
 
     def confirm(record, id, state)
