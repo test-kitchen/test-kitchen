@@ -224,7 +224,10 @@ module Kitchen
         instance.public_send(action, *args)
       rescue Kitchen::InstanceFailure => e
         summary = report_failure_guidance(instance, e)
-        e = e.exception("#{instance.name}: #{summary}") if summary && e.is_a?(Kitchen::ManagedVMFailure)
+        if options[:failure_guidance] && e.is_a?(Kitchen::ManagedVMFailure)
+          detail = summary ? "#{instance.name}: #{summary}" : e.diagnostic_message
+          e = e.exception(detail) if detail
+        end
         record_action_error(e)
       rescue Kitchen::ActionFailed => e
         report_failure_guidance(instance, e)
@@ -239,10 +242,14 @@ module Kitchen
         return unless options[:failure_guidance]
 
         summary = FailureGuidance::SUMMARIES[FailureGuidance.code_for(error)]
-        return unless summary
+        managed_diagnostic = error.is_a?(Kitchen::ManagedVMFailure) && error.diagnostic_message
+        return unless summary || managed_diagnostic
 
-        command = FailureGuidance.command(instance.name)
-        lines = ["#{instance.name}: #{summary}", "Run ID: #{Kitchen.run_id}"]
+        if respond_to?(:config, true) && config.instances.one? { |candidate| candidate.name == instance.name }
+          command = FailureGuidance.command(instance.name)
+        end
+        lines = ["Run ID: #{Kitchen.run_id}"]
+        lines.unshift("#{instance.name}: #{summary}") if summary
         lines << "Check the current instance: #{command}" if command
         @action_errors_mutex.synchronize { Kitchen.stderr_log(lines) }
         summary

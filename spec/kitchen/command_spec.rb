@@ -24,6 +24,7 @@ class RunActionDummy
   include Kitchen::Command::RunAction
 
   attr_reader :options
+  attr_accessor :config
 
   def initialize(options = {})
     @options = options
@@ -92,6 +93,7 @@ describe Kitchen::Command::RunAction do
     statuses = [false, true].map do |enabled|
       output, errors = capture_io do
         command = RunActionDummy.new(concurrency: 2, failure_guidance: enabled)
+        command.config = stub(instances:)
         exit_error = _ { Kitchen.with_friendly_errors { command.run_action(:create, instances) } }.must_raise SystemExit
         _(exit_error.status).must_equal 20
       end
@@ -103,6 +105,22 @@ describe Kitchen::Command::RunAction do
       _(statuses.first.last).wont_include command
       _(statuses.last.last).must_include command
     end
+  end
+
+  it "preserves the repair detail and omits a mutating retry in enhanced output" do
+    failure = Kitchen::ManagedVMLifecycle.failure(:destroy, "one",
+      Kitchen::ManagedVMLifecycle::StateUnchanged.new("Check permissions and free space."))
+    instance = RunActionInstance.new("one", failure)
+    command = RunActionDummy.new(failure_guidance: true)
+    command.config = stub(instances: [instance, RunActionInstance.new("one")])
+
+    _, errors = capture_io do
+      _ { Kitchen.with_friendly_errors { command.run_action(:create, [instance]) } }.must_raise SystemExit
+    end
+
+    _(errors).must_include "Check permissions and free space"
+    _(errors).wont_include "kitchen destroy"
+    _(errors).wont_include "kitchen doctor"
   end
 
   it "runs the action when concurrency is zero" do

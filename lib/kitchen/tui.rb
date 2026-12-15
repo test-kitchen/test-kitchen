@@ -139,7 +139,7 @@ module Kitchen
 
     def diagnostic_command
       name = focused_instance&.name
-      return unless project.instances.any? { |instance| instance.name == name }
+      return unless project.instances.one? { |instance| instance.name == name }
 
       FailureGuidance.command(name)
     end

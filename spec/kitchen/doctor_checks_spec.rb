@@ -47,6 +47,24 @@ describe Kitchen::DoctorChecks do
     _(checks.call).must_equal true
   end
 
+  it "invalidates checks if state is replaced during a plugin check" do
+    replacement = { last_action: "create", instance_session_id: "new-session" }
+    state_file.expects(:read).twice.returns(state, replacement)
+    driver.expects(:managed_vm_adapter).never
+    transport.expects(:doctor_connection).never
+    instance.expects(:warn).with(regexp_matches(/state changed/))
+
+    _(checks.call { |snapshot| _(snapshot).must_equal state }).must_equal true
+  end
+
+  it "reports a malformed state file without leaking its contents" do
+    state_file.expects(:read).raises(Kitchen::StateFileLoadError, "password=private")
+    instance.expects(:error).with("Live checks failed: could not read saved instance state.")
+    driver.expects(:managed_vm_adapter).never
+
+    _(checks.call).must_equal true
+  end
+
   it "rejects malformed records before looking up the VM" do
     state_file.stubs(:read).returns(state)
     driver.expects(:managed_vm_adapter).never

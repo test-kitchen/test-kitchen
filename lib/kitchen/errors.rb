@@ -160,7 +160,9 @@ module Kitchen
   class InstanceFailure < TransientFailure; end
 
   # An expected managed VM failure with an operator-facing recovery instruction.
-  class ManagedVMFailure < InstanceFailure; end
+  class ManagedVMFailure < InstanceFailure
+    attr_accessor :diagnostic_message
+  end
 
   # Yields to a code block in order to consistently emit a useful crash/error
   # message and exit appropriately. There are two primary failure conditions:

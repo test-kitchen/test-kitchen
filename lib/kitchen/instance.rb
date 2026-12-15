@@ -283,18 +283,21 @@ module Kitchen
 
     # Check system and configuration for common errors.
     #
-    def doctor_action
+    def doctor_action(state: nil)
       banner "The doctor is in"
+      snapshot = Marshal.dump(state) if state
       # Each plugin reports its own problems as it finds them, so run all of
       # them and reduce afterwards. #any? would stop at the first plugin with
       # something to say and hide the rest.
       [driver, provisioner, transport, verifier].map do |obj|
-        obj.doctor(state_file.read)
+        obj.doctor(snapshot ? Marshal.load(snapshot) : state_file.read)
       end.any?
     end
 
     def doctor_live_action
-      DoctorChecks.new(self, state_file).call
+      DoctorChecks.new(self, state_file).call do |state|
+        doctor_action(state:)
+      end
     end
 
     # Returns a Hash of configuration and other useful diagnostic information.
@@ -519,7 +522,7 @@ module Kitchen
       end
       supports_lock ? driver.with_instance_lifecycle(&lifecycle) : lifecycle.call
     rescue ManagedVMLifecycle::StateUnchanged => e
-      raise ManagedVMFailure, ManagedVMLifecycle.failure_message(desired, name, e)
+      raise ManagedVMLifecycle.failure(desired, name, e)
     end
 
     def guest_state(action)
@@ -527,7 +530,7 @@ module Kitchen
       validate_guest_access!(state)
       state
     rescue ManagedVMLifecycle::StateUnchanged => e
-      raise ManagedVMFailure, ManagedVMLifecycle.failure_message(action, name, e)
+      raise ManagedVMLifecycle.failure(action, name, e)
     end
 
     def validate_guest_access!(state)
@@ -821,7 +824,7 @@ module Kitchen
           state[:last_error] = e.class.name
           skip_write = e.is_a?(ManagedVMLifecycle::StateUnchanged)
           if skip_write || (managed && %i{create destroy}.include?(what))
-            raise ManagedVMFailure, ManagedVMLifecycle.failure_message(what, instance.name, e)
+            raise ManagedVMLifecycle.failure(what, instance.name, e)
           end
 
           raise(InstanceFailure, failure_message(what) +
@@ -856,7 +859,7 @@ module Kitchen
         raise unless managed || ManagedVMLifecycle.records(state)
 
         failure = "Could not save VM progress. Check permissions and free space for #{state_file.path}. (#{e.message})"
-        raise ManagedVMFailure, ManagedVMLifecycle.failure_message(what, instance.name, failure)
+        raise ManagedVMLifecycle.failure(what, instance.name, failure, state_write_failed: true)
       end
 
       def synchronize_or_call(what, state)

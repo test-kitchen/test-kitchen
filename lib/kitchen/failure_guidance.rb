@@ -24,11 +24,16 @@ module Kitchen
       error
     end
 
+    def self.stop(error)
+      mark(error, :stop)
+    end
+
     def self.code_for(error)
       seen = {}.compare_by_identity
       while error.is_a?(Exception) && !seen[error]
         seen[error] = true
         code = error.instance_variable_get(:@kitchen_failure_guidance)
+        return if code == :stop
         return code if SUMMARIES.key?(code)
 
         original = error.original if error.respond_to?(:original)

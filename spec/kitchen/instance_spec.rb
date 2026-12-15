@@ -394,6 +394,20 @@ describe Kitchen::Instance do
     end
   end
 
+  it "gives every live doctor plugin its own copy of the same state snapshot" do
+    state_file.write(instance_session_id: "old")
+    driver.expects(:doctor).with do |state|
+      state[:instance_session_id].replace("mutated")
+      state_file.write(instance_session_id: "replacement")
+      true
+    end.returns(false)
+    [provisioner, transport, verifier].each do |plugin|
+      plugin.expects(:doctor).with({ instance_session_id: "old" }).returns(false)
+    end
+
+    _(instance.doctor_live_action).must_equal true
+  end
+
   describe "#status" do
     it "returns the driver status" do
       state_file.write(my_id: "instance-123")

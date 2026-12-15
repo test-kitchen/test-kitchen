@@ -9,7 +9,15 @@ module Kitchen
     LOOKUP_INTERVAL = 1
     STATE_SCHEMA = "kitchen.managed_vm.v1".freeze
 
-    class StateUnchanged < ActionFailed; end
+    class StateUnchanged < ActionFailed
+      attr_reader :diagnostic_message
+
+      def initialize(message, diagnostic_message: message)
+        super(message)
+        @diagnostic_message = diagnostic_message
+        FailureGuidance.stop(self)
+      end
+    end
 
     def self.records(state)
       records = state[:managed_vm]
@@ -28,11 +36,20 @@ module Kitchen
       records = records(state)
       return if !records || records.dig(:current, :ready)
 
-      raise StateUnchanged, "The VM has no confirmed guest connection. Run `kitchen create #{instance_name}` to reconnect."
+      detail = "The VM has no confirmed guest connection."
+      raise StateUnchanged.new("#{detail} Run `kitchen create #{instance_name}` to reconnect.", diagnostic_message: detail)
     end
 
     def self.failure_message(action, instance_name, problem)
       "Kitchen could not #{action} #{instance_name}. #{problem} Then retry `kitchen #{action} #{instance_name}`."
+    end
+
+    def self.failure(action, instance_name, problem, state_write_failed: false)
+      error = ManagedVMFailure.new(failure_message(action, instance_name, problem))
+      detail = problem.is_a?(StateUnchanged) ? problem.diagnostic_message : problem.to_s
+      error.diagnostic_message = "Kitchen could not #{action} #{instance_name}. #{detail}"
+      FailureGuidance.stop(error) if state_write_failed || problem.is_a?(StateUnchanged)
+      error
     end
 
     def initialize(adapter, state_file, driver_name, instance_name)

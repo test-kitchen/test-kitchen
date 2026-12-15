@@ -32,9 +32,11 @@ module Kitchen
         # stop at the first instance reporting a problem and skip the rest.
         failed = results.map do |instance|
           debug "Doctor on #{instance.name}."
-          problem = instance.doctor_action
-          live_problem = instance.doctor_live_action if options[:exact] || live_on_terminal?
-          problem || live_problem
+          if options[:exact] || live_on_terminal?
+            instance.doctor_live_action
+          else
+            instance.doctor_action
+          end
         end.any?
         exit(1) if failed
       end
@@ -44,7 +46,12 @@ module Kitchen
       def exact_instance
         raise UserError, "Provide one instance name with --exact." unless args.size == 1
 
-        config.instances.get(args.first) || raise(UserError, "No instance named #{args.first.inspect}, try running `kitchen list`.")
+        name = args.first
+        matches = config.instances.select { |instance| instance.name == name }
+        raise UserError, "No instance named #{name.inspect}, try running `kitchen list`." if matches.empty?
+        raise UserError, "Multiple instances are named #{name.inspect}. Give the suites or platforms distinct names before running doctor." unless matches.one?
+
+        matches.first
       end
 
       def live_on_terminal?

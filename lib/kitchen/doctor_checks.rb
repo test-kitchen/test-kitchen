@@ -2,6 +2,7 @@
 
 require "timeout" unless defined?(Timeout)
 require_relative "managed_vm_lifecycle"
+require_relative "state_file"
 
 module Kitchen
   # Live doctor checks use the currently saved instance and never repair it.
@@ -16,20 +17,26 @@ module Kitchen
 
     def call
       state = @state_file.read
+      if block_given?
+        plugin_problem = yield(state)
+        return changed_state if state != @state_file.read
+      end
       vm, guest = managed_vm(state)
       ssh = guest ? transport(state) : [:skipped, "the guest is not ready"]
-      if state != @state_file.read
-        @instance.warn("Live checks inconclusive: saved instance state changed during diagnosis. Run doctor again.")
-        return true
-      end
+      return changed_state if state != @state_file.read
 
-      [report("Managed VM", vm), report("Transport", ssh)].include?(:failed)
-    rescue SystemCallError, IOError
+      [report("Managed VM", vm), report("Transport", ssh)].include?(:failed) || !!plugin_problem
+    rescue StateFileLoadError, SystemCallError, IOError
       @instance.error("Live checks failed: could not read saved instance state.")
       true
     end
 
     private
+
+    def changed_state
+      @instance.warn("Live checks inconclusive: saved instance state changed during diagnosis. Run doctor again.")
+      true
+    end
 
     def managed_vm(state)
       records = ManagedVMLifecycle.records(state)
