@@ -11,6 +11,8 @@ kitchen-hetzner is a Test Kitchen *driver* for [Hetzner Cloud](https://www.hetzn
 
 Hetzner Cloud is a good fit for cookbook testing: servers boot in seconds, are billed by the hour, and Arm64 instances cost about the same as x86, which makes a multi-architecture test matrix affordable.
 
+For SSH-based tests, wait for the SSH port to accept connections after the instance reports it is running. In [one sample of Hetzner Cloud deploys](https://nocthost.com/deploy-time), the median was about 20 seconds to running and about 35 seconds to an open SSH port.
+
 ### Requirements
 
 - Ruby 3.1 or later
