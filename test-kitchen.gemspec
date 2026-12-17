@@ -20,7 +20,7 @@ Gem::Specification.new do |gem|
   gem.executables   = %w{kitchen}
   gem.require_paths = ["lib"]
 
-  gem.required_ruby_version = ">= 3.4"
+  gem.required_ruby_version = ">= 4.0"
 
   gem.add_dependency "activesupport",      ">= 7.2", "< 9.0"
   gem.add_dependency "bcrypt_pbkdf",       "~> 1.0" # ed25519 ssh key support
