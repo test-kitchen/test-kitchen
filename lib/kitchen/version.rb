@@ -19,5 +19,5 @@ module Kitchen
   # The currently released version of Test Kitchen.
   #
   # @return [String] a semantic version string
-  VERSION = "4.3.0".freeze
+  VERSION = "5.0.0".freeze
 end
