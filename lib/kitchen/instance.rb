@@ -133,7 +133,7 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def create
-      transition_to(:create)
+      state_file.with_publication_lock { transition_to(:create) }
     end
 
     # Converges this running instance.
@@ -144,7 +144,7 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def converge
-      transition_to(:converge)
+      state_file.with_publication_lock { transition_to(:converge) }
     end
 
     # Sets up this converged instance for suite tests.
@@ -155,7 +155,7 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def setup
-      transition_to(:setup)
+      state_file.with_publication_lock { transition_to(:setup) }
     end
 
     # Verifies this set up instance by executing suite tests.
@@ -166,7 +166,7 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def verify
-      transition_to(:verify)
+      state_file.with_publication_lock { transition_to(:verify) }
     end
 
     # Destroys this instance.
@@ -177,7 +177,7 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def destroy
-      transition_to(:destroy)
+      state_file.with_publication_lock { transition_to(:destroy) }
     end
 
     # Tests this instance by creating, converging and verifying. If this
@@ -191,17 +191,21 @@ module Kitchen
     # @todo rescue Driver::ActionFailed and return some kind of null object
     #   to gracefully stop action chaining
     def test(destroy_mode = :passing)
+      state_file.with_publication_lock { test_cycle(destroy_mode) }
+    end
+
+    def test_cycle(destroy_mode)
       begin
         elapsed = Benchmark.measure do
           banner "Cleaning up any prior instances of #{to_str}"
-          destroy
+          transition_to(:destroy)
           logger.with_metadata(test_outcome: "running") { banner "Testing #{to_str}" }
-          verify
-          destroy if destroy_mode == :passing
+          transition_to(:verify)
+          transition_to(:destroy) if destroy_mode == :passing
         end
         info "Finished testing #{to_str} #{Util.duration(elapsed.real)}."
       ensure
-        destroy if destroy_mode == :always
+        transition_to(:destroy) if destroy_mode == :always
       end
       record_test_outcome("passed", :info, "Test passed on instance #{to_str}.")
       self
@@ -210,17 +214,21 @@ module Kitchen
       raise
     end
 
+    private :test_cycle
+
     # Runs a clean test cycle, publishes the artifact, and removes the source
     # instance after successful publication.
     #
     # @return [self] this instance, used to chain actions
     def build
       ensure_publish_supported!
-      test(:never)
-      state = guest_state(:publish)
-      source_session_id = state[:instance_session_id]
-      publish_verified(state)
-      transition_to(:destroy, expected_session_id: source_session_id)
+      state_file.with_publication_lock do
+        test_cycle(:never)
+        state = guest_state(:publish)
+        source_session_id = state.fetch(:instance_session_id)
+        publish_verified(state)
+        transition_to(:destroy, expected_session_id: source_session_id)
+      end
       self
     end
 
@@ -229,7 +237,7 @@ module Kitchen
     # @return the result of the driver's publish hook
     def publish
       ensure_publish_supported!
-      publish_verified(guest_state(:publish))
+      state_file.with_publication_lock { publish_verified(guest_state(:publish)) }
     end
 
     def release_status_supported?
@@ -277,8 +285,11 @@ module Kitchen
     # Perform package.
     #
     def package_action
-      banner "Packaging remote instance"
-      driver.package(state_file.read)
+      # The driver may acquire its own lifecycle lock inside package.
+      state_file.with_publication_lock do
+        banner "Packaging remote instance"
+        driver.package(state_file.read)
+      end
     end
 
     # Check system and configuration for common errors.
@@ -403,7 +414,12 @@ module Kitchen
     end
 
     def publish_verified(state)
-      unless state[:last_action] == "verify" && state[:last_error].nil?
+      if state[:publication_cleanup_pending]
+        raise ActionFailed, "Already published. Run kitchen destroy to finish cleanup before building a new source"
+      end
+
+      unless state[:last_action] == "verify" && state[:last_error].nil? &&
+          !state[:verification_in_progress] && !state[:verification_invalidated]
         raise ActionFailed, "Run kitchen verify successfully before publishing"
       end
 
@@ -513,10 +529,39 @@ module Kitchen
         end
 
         ManagedVMLifecycle.validate_owner!(state, adapter ? driver.class.name : nil)
+        if expected_session_id
+          # Even a failed pre_destroy hook must not make the artifact publishable again.
+          state[:publication_cleanup_pending] = true
+          action_runner.persist_state(state, :destroy, !!adapter)
+        elsif state[:last_action] == "verify" && state[:last_error].nil?
+          # A pre-hook can change the guest before ActionRunner starts. Keep the
+          # last successful action for recovery, but revoke its publication pass.
+          if %i{create destroy}.include?(desired)
+            ManagedVMLifecycle.validate_record_key!(state) if adapter
+          else
+            ManagedVMLifecycle.validate_guest!(state, name)
+          end
+          invalidated = state.merge(verification_invalidated: true)
+          action_runner.persist_state(invalidated, desired, !!adapter)
+        end
         FSM.actions(state[:last_action], desired).each do |transition|
-          @lifecycle_hooks.run_with_hooks(transition, state_file) do
+          if transition == :verify
+            result = verify_action(adapter)
+            next
+          end
+
+          hook_ran = false
+          @lifecycle_hooks.run_with_hooks(transition, state_file, before_hook: -> { hook_ran = true }) do
             result = adapter ? send("#{transition}_action", adapter) : send("#{transition}_action")
           end
+        rescue ManagedVMFailure => e
+          # A driver may veto cleanup while a capture is pending. Restore only
+          # our own checkpoint, after finally hooks, under the original locks.
+          if invalidated && !hook_ran && %i{create destroy}.include?(transition) &&
+              e.original.is_a?(ManagedVMLifecycle::StateUnchanged) && state_file.read == invalidated
+            action_runner.persist_state(state, transition, !!adapter)
+          end
+          raise
         end
         result
       end
@@ -589,8 +634,14 @@ module Kitchen
     # @api private
     def verify_action(adapter = nil)
       elapsed = action(:verify, managed: !!adapter) do |state|
-        banner "Verifying #{to_str}..."
-        verifier.call(state)
+        # Commit success only after the post and finally hooks have returned.
+        @lifecycle_hooks.run_with_hooks(:verify, state_file) do
+          banner "Verifying #{to_str}..."
+          verifier.call(state)
+        ensure
+          # Post and finally hooks read connection details from the state file.
+          action_runner.persist_state(state.merge(verification_in_progress: true), :verify, !!adapter)
+        end
       end
       with_current_action_metadata(:verify) do
         info("Finished verifying #{to_str} #{Util.duration(elapsed.real)}.")
@@ -862,6 +913,8 @@ module Kitchen
         raise ManagedVMLifecycle.failure(what, instance.name, failure, state_write_failed: true)
       end
 
+      public :persist_state
+
       def synchronize_or_call(what, state)
         plugin_class = plugin_class_for_action(what)
         if Array(plugin_class.serial_actions).include?(what)
@@ -905,6 +958,8 @@ module Kitchen
       end
 
       def record_attempt(state, what, action_id, session_id)
+        state.delete(:verification_invalidated)
+        state.delete(:verification_in_progress) if what == :verify
         state[:instance_session_id] = session_id
         state[:last_attempted_action] = what.to_s
         state[:last_action_id] = action_id

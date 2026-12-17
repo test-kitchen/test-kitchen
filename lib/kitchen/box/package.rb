@@ -39,7 +39,10 @@ module Kitchen
           end
 
           File.chmod(0o600, archive)
-          before_publish&.call
+          if before_publish&.call == false
+            raise ActionFailed, "Cannot package box #{@output}: final source check failed"
+          end
+
           link_archive(archive)
         end
         @output

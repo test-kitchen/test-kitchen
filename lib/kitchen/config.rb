@@ -72,6 +72,12 @@ module Kitchen
     attr_accessor :log_overwrite
     attr_accessor :run_record
 
+    # Read-only commands can supply a logger without opening instance log files.
+    def instance_logger=(logger)
+      @instances = nil
+      @instance_logger = logger
+    end
+
     # @return [String] an absolute path to the directory containing test suites
     # @api private
     attr_accessor :test_base_path
@@ -234,7 +240,7 @@ module Kitchen
       Instance.new(
         driver: new_driver(suite, platform),
         lifecycle_hooks: new_lifecycle_hooks(suite, platform, sf),
-        logger: new_instance_logger(suite, platform, index),
+        logger: @instance_logger || new_instance_logger(suite, platform, index),
         suite:,
         platform:,
         provisioner: new_provisioner(suite, platform),

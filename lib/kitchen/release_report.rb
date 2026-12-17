@@ -71,7 +71,7 @@ module Kitchen
     def self.remediation(finding)
       case finding[:fix_available]
       when true
-        packages = finding.fetch(:affected_packages, []).join(", ")
+        packages = Array(finding[:affected_packages]).join(", ")
         packages = "the affected packages" if packages.empty?
         packages += " (partial list)" if finding[:package_list_truncated]
         return "Upgrade #{packages} to #{finding[:fixed_version]}." if finding[:fixed_version]

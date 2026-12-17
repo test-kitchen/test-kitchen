@@ -18,6 +18,10 @@ kitchen publish default-ubuntu-2404
 kitchen destroy default-ubuntu-2404
 ```
 
+Older Kitchen versions could record a pass before verification hooks finished.
+If you are upgrading with an existing instance, run `kitchen verify` again before
+publishing. Kitchen cannot identify a failed hook from the older state alone.
+
 Run the destroy step after publication succeeds. The publish command only invokes the
 driver's artifact operation and leaves the source running, including after a failed
 publication attempt. Cloud instances can incur charges until you destroy them.
@@ -38,7 +42,8 @@ kitchen publish status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0
 
 The instance selector chooses the driver and its credentials. Supply the
 artifact ID from the current or an earlier release. This is a read-only check
-you can run after destroying the source instance.
+you can run after destroying the source instance. It preserves existing instance
+logs and sends diagnostics to stderr so that JSON output can be piped to other tools.
 
 In `kitchen tui`, open **Actions** for an instance whose driver supports release
 reporting and press **r** to enter the same artifact ID.
