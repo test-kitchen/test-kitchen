@@ -1,5 +1,5 @@
 [build.environment]
-  HUGO_VERSION = "0.172.3"
+  HUGO_VERSION = "0.172.4"
 
 [[headers]]
   for = "/*"
