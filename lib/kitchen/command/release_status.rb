@@ -9,9 +9,11 @@ module Kitchen
   module Command
     class ReleaseStatus < Base
       def call
+        previous_logger = Kitchen.logger
+        Kitchen.logger = Kitchen::Logger.new(stdout: $stderr, level: previous_logger.level, colorize: false)
+        @config = config.dup
+        config.instance_logger = Kitchen.logger
         if options[:json]
-          previous_logger = Kitchen.logger
-          Kitchen.logger = Kitchen::Logger.new(stdout: $stderr, level: previous_logger.level, colorize: false)
           shell.say(JSON.generate(report))
         else
           ReleaseReport.lines(report).each { |line| shell.say(line) }

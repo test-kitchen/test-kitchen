@@ -74,7 +74,9 @@ directory and return the top-level names to archive. Kitchen writes
 `metadata.json`, publishes the archive without replacing an existing file, and
 removes the staging directory.
 A driver can pass a `before_publish:` callable to recheck the source VM after
-archiving and before the archive becomes visible.
+archiving and before the archive becomes visible. Raise an exception or return
+`false` to reject the archive. Returning `nil` accepts it. Kitchen removes the
+staging directory in either case.
 
 ```sh
 kitchen box prune --dry-run

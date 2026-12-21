@@ -37,6 +37,19 @@ module Kitchen
       )
     end
 
+    # Keep lifecycle changes and publication mutually exclusive across processes.
+    # Drivers can acquire their own lifecycle lock inside this separate lock.
+    def with_publication_lock
+      FileUtils.mkdir_p(File.dirname(file_name))
+      File.open("#{file_name}.publish.lock", File::RDWR | File::CREAT, 0o600) do |file|
+        unless file.flock(File::LOCK_EX | File::LOCK_NB)
+          raise ActionFailed, "Lifecycle action or publication already running for #{File.basename(file_name, ".yml")}"
+        end
+
+        yield
+      end
+    end
+
     # Reads and loads an instance's state into a Hash data structure which is
     # returned.
     #

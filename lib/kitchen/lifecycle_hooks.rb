@@ -40,14 +40,15 @@ module Kitchen
     #
     # @param phase [String] Lifecycle phase which is being executed.
     # @param state_file [StateFile] Instance state file object.
+    # @param before_hook [Proc,nil] Called immediately before each selected hook.
     # @param block [Proc] Block of code implementing the lifecycle phase.
     # @return [void]
-    def run_with_hooks(phase, state_file, &block)
-      run(phase, :pre)
+    def run_with_hooks(phase, state_file, before_hook: nil, &block)
+      run(phase, :pre, &before_hook)
       yield
-      run(phase, :post)
+      run(phase, :post, &before_hook)
     ensure
-      run(phase, :finally)
+      run(phase, :finally, &before_hook)
     end
 
     # @return [Kitchen::StateFile]
@@ -72,7 +73,10 @@ module Kitchen
         # is to match the behavior of the old `pre_create_command` semi-hook.
         hook = { local: hook } if hook.is_a?(String)
         hook = generate_hook(phase, hook)
-        hook.run if hook.should_run?
+        next unless hook.should_run?
+
+        yield if block_given?
+        hook.run
       end
     end
 

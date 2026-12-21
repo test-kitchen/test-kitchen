@@ -48,6 +48,16 @@ describe Kitchen::Box::Package do
     _(Dir.children(@directory)).must_equal ["guest.box"]
   end
 
+  it "rejects explicit false from the final check but accepts nil" do
+    runner = ->(_command, _flags, archive, *) { File.write(archive, "archive") }
+    assert_raises(Kitchen::ActionFailed) do
+      @package.publish(runner: runner, before_publish: -> { false }) { ["guest.utm"] }
+    end
+    assert_empty Dir.children(@directory)
+    @package.publish(runner: runner, before_publish: -> { nil }) { ["guest.utm"] }
+    assert_equal ["guest.box"], Dir.children(@directory)
+  end
+
   it "rejects a blank exported VM architecture" do
     error = assert_raises(Kitchen::ActionFailed) do
       Kitchen::Box::Package.new(@output, provider: "utm", architecture: " ")
