@@ -8,7 +8,10 @@ menu:
     aliases: /docs/getting-started/introduction/
 ---
 
-Test Kitchen is best understood through hands-on experience. In this guide, you'll use Test Kitchen to create a simple Chef Infra cookbook, complete with tests that ensure your cookbook works as intended. Test Kitchen encourages a test-driven development (TDD) workflow: write the tests first, watch them fail, then implement code to make them pass. This cycle—commonly known as *red, green, refactor*—helps you build reliable, maintainable software. By following along, you'll become comfortable with this approach and see how Test Kitchen streamlines cookbook development.
+In this guide, you'll use Cinc Workstation and Test Kitchen to write a cookbook
+that installs Git on an Ubuntu virtual machine. You'll converge the instance,
+check the result manually, and then automate that check. Later, you'll add a
+second platform and develop a new feature with its own test suite.
 
 <div class="sidebar--footer">
 <a class="button primary-cta" href="/docs/getting-started/installing">Next - Installing</a>
