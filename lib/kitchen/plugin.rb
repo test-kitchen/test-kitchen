@@ -40,7 +40,8 @@ module Kitchen
       str_const = Kitchen::Util.camel_case(plugin)
       klass = type.const_get(str_const)
       object = klass.new(config)
-      object.verify_dependencies if first_load
+      pending = @diagnostic_loads&.delete(klass)
+      object.verify_dependencies if first_load || pending
       object
     rescue UserError
       raise
@@ -56,6 +57,27 @@ module Kitchen
                         " in your Gemfile if using Bundler."
                       end
       raise ClientError, "Could not load the '#{plugin}' #{type_name} from the load path." + error_message
+    end
+
+    # Return the plugin names that an unnamed section can resolve to.
+    def self.default_plugin_names(type)
+      require_relative type
+      default = Kitchen.const_get(Util.camel_case(type)).const_get(:DEFAULT_PLUGIN)
+      type == "transport" ? [default, Transport::DEFAULT_WINDOWS_PLUGIN] : [default]
+    end
+
+    # Look up declarations without constructing a plugin or evaluating its
+    # defaults. Dependency verification still runs on the first real load.
+    def self.sensitive_config_paths(type, plugin)
+      return [] unless plugin.match?(/\A[a-zA-Z0-9_-]+\z/)
+
+      require_relative type
+      first_load = require("kitchen/#{type}/#{plugin}")
+      klass = Kitchen.const_get(Util.camel_case(type)).const_get(Util.camel_case(plugin), false)
+      (@diagnostic_loads ||= {})[klass] = true if first_load
+      klass.respond_to?(:sensitive_config_paths) ? klass.sensitive_config_paths : []
+    rescue LoadError, SyntaxError, ::StandardError
+      []
     end
 
     # given a type of plugin, searches the Ruby load path for plugins of that

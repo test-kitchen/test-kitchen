@@ -7,7 +7,7 @@ menu:
     weight: 65
 ---
 
-Runs a single command on one or more instances over their configured transport and prints the output. Where [`kitchen login`](/docs/commands/login) gives you an interactive session on one machine, `kitchen exec` runs one non-interactive command across many.
+Runs a single command on one or more instances through their configured transport and reports the output. Where [`kitchen login`](/docs/commands/login) gives you an interactive session on one machine, `kitchen exec` runs one non-interactive command across many.
 
 ```bash
 kitchen exec [INSTANCE|REGEXP|all] -c REMOTE_COMMAND
@@ -33,7 +33,7 @@ kitchen exec all -c "df -h /"
 
 ### Quoting
 
-The command is passed to the remote shell, so quote it as a single argument and remember that your local shell expands things first:
+Quote the command as one argument. For an SSH target, the local shell can expand variables before Kitchen sends the command:
 
 ```bash
 kitchen exec all -c "echo $HOME"    # expands locally, before sending
@@ -44,7 +44,7 @@ Single quotes are usually what you want when the command references remote envir
 
 ### Running across a matrix
 
-`kitchen exec` accepts the same instance targeting as every other subcommand, which makes it a quick way to compare state across platforms:
+Use an instance name, a regular expression or `all` to select targets:
 
 ```bash
 # what kernel is each platform running?
@@ -61,7 +61,7 @@ This is often faster than logging into each instance in turn, and the output is 
 
 ### When to use it instead of a test
 
-`kitchen exec` is for exploration, not verification. It has no assertions and does not fail a build when the answer is wrong — it just prints what the command returned. Once you know what to check, move the check into your [verifier](/docs/verifiers) so it runs every time:
+`kitchen exec` can fail the invocation when the configured transport reports a nonzero command exit status. Use the [verifier](/docs/verifiers) for repeatable assertions about the command output or instance state:
 
 ```ruby
 # test/integration/default/nginx_test.rb
@@ -71,9 +71,10 @@ end
 ```
 
 {{% info %}}
-Windows instances run the command through their configured WinRM shell, so use PowerShell or cmd syntax rather than POSIX shell syntax:
+Use command syntax appropriate to the configured transport and shell. For example, on a Windows target configured to use WinRM with PowerShell:
 
 ```bash
 kitchen exec windows -c "Get-Service W3SVC"
 ```
+
 {{% /info %}}

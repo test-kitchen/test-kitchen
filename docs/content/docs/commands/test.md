@@ -107,3 +107,7 @@ Because the instance survives, you can iterate with `converge` and `verify` unti
 | Good for | CI, final validation | The development loop |
 
 Develop with `converge` and `verify`. Validate with `test`.
+
+Use [`kitchen build`](/docs/commands/build) to publish an artifact after the test
+passes, or pair `test --destroy=never` with [`kitchen publish`](/docs/commands/publish)
+to publish in a separate step.

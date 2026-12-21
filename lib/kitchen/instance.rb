@@ -23,6 +23,7 @@ require "time" unless defined?(Time.zone_offset)
 require_relative "instance_matrix"
 require_relative "logging"
 require_relative "managed_vm_lifecycle"
+require_relative "doctor_checks"
 
 module Kitchen
   # An instance of a suite running on a platform. A created instance may be a
@@ -209,6 +210,40 @@ module Kitchen
       raise
     end
 
+    # Runs a clean test cycle, publishes the artifact, and removes the source
+    # instance after successful publication.
+    #
+    # @return [self] this instance, used to chain actions
+    def build
+      ensure_publish_supported!
+      test(:never)
+      state = guest_state(:publish)
+      source_session_id = state[:instance_session_id]
+      publish_verified(state)
+      transition_to(:destroy, expected_session_id: source_session_id)
+      self
+    end
+
+    # Publishes a driver artifact from a previously verified instance.
+    #
+    # @return the result of the driver's publish hook
+    def publish
+      ensure_publish_supported!
+      publish_verified(guest_state(:publish))
+    end
+
+    def release_status_supported?
+      driver.respond_to?(:release_status)
+    end
+
+    def release_status(artifact_id)
+      unless release_status_supported?
+        raise UserError, "The #{driver.class} driver does not report release status"
+      end
+
+      driver.release_status(artifact_id)
+    end
+
     # Logs in to this instance by invoking a system command, provided by the
     # instance's transport. This could be an SSH command, telnet, or serial
     # console session.
@@ -248,14 +283,21 @@ module Kitchen
 
     # Check system and configuration for common errors.
     #
-    def doctor_action
+    def doctor_action(state: nil)
       banner "The doctor is in"
+      snapshot = Marshal.dump(state) if state
       # Each plugin reports its own problems as it finds them, so run all of
       # them and reduce afterwards. #any? would stop at the first plugin with
       # something to say and hide the rest.
       [driver, provisioner, transport, verifier].map do |obj|
-        obj.doctor(state_file.read)
+        obj.doctor(snapshot ? Marshal.load(snapshot) : state_file.read)
       end.any?
+    end
+
+    def doctor_live_action
+      DoctorChecks.new(self, state_file).call do |state|
+        doctor_action(state:)
+      end
     end
 
     # Returns a Hash of configuration and other useful diagnostic information.
@@ -267,7 +309,9 @@ module Kitchen
         platform state_file driver provisioner transport verifier lifecycle_hooks
       }.each do |sym|
         obj = send(sym)
-        result[sym] = obj.respond_to?(:diagnose) ? obj.diagnose : :unknown
+        value = obj.respond_to?(:diagnose) ? obj.diagnose : :unknown
+        paths = obj.class.sensitive_config_paths if obj.class.respond_to?(:sensitive_config_paths)
+        result[sym] = paths && !paths.empty? && value.is_a?(Hash) ? Redaction.current.structure(value, paths:) : value
       end
       result
     end
@@ -351,6 +395,23 @@ module Kitchen
     end
 
     private
+
+    def ensure_publish_supported!
+      return if driver.respond_to?(:publish)
+
+      raise ActionFailed, "The #{driver.class} driver does not support publishing"
+    end
+
+    def publish_verified(state)
+      unless state[:last_action] == "verify" && state[:last_error].nil?
+        raise ActionFailed, "Run kitchen verify successfully before publishing"
+      end
+
+      banner "Publishing #{to_str}"
+      driver.publish(state)
+    rescue UserError => e
+      raise ActionFailed, e.message
+    end
 
     # @return [StateFile] a state file object that can be read from or written
     #   to
@@ -437,7 +498,7 @@ module Kitchen
     # @param desired [Symbol] a symbol representing the desired action state
     # @return [self] this instance, used to chain actions
     # @api private
-    def transition_to(desired)
+    def transition_to(desired, expected_session_id: nil)
       adapter = driver.managed_vm_adapter if driver.respond_to?(:managed_vm_adapter)
       supports_lock = driver.respond_to?(:with_instance_lifecycle)
       if adapter && (!supports_lock || driver.method(:with_instance_lifecycle).owner == Driver::Base)
@@ -447,6 +508,10 @@ module Kitchen
       lifecycle = proc do
         result = nil
         state = state_file.read
+        if expected_session_id && state[:instance_session_id] != expected_session_id
+          raise ActionFailed, "Instance changed during publication. Check its current state before cleanup"
+        end
+
         ManagedVMLifecycle.validate_owner!(state, adapter ? driver.class.name : nil)
         FSM.actions(state[:last_action], desired).each do |transition|
           @lifecycle_hooks.run_with_hooks(transition, state_file) do
@@ -457,7 +522,7 @@ module Kitchen
       end
       supports_lock ? driver.with_instance_lifecycle(&lifecycle) : lifecycle.call
     rescue ManagedVMLifecycle::StateUnchanged => e
-      raise ManagedVMFailure, ManagedVMLifecycle.failure_message(desired, name, e)
+      raise ManagedVMLifecycle.failure(desired, name, e)
     end
 
     def guest_state(action)
@@ -465,7 +530,7 @@ module Kitchen
       validate_guest_access!(state)
       state
     rescue ManagedVMLifecycle::StateUnchanged => e
-      raise ManagedVMFailure, ManagedVMLifecycle.failure_message(action, name, e)
+      raise ManagedVMLifecycle.failure(action, name, e)
     end
 
     def validate_guest_access!(state)
@@ -759,7 +824,7 @@ module Kitchen
           state[:last_error] = e.class.name
           skip_write = e.is_a?(ManagedVMLifecycle::StateUnchanged)
           if skip_write || (managed && %i{create destroy}.include?(what))
-            raise ManagedVMFailure, ManagedVMLifecycle.failure_message(what, instance.name, e)
+            raise ManagedVMLifecycle.failure(what, instance.name, e)
           end
 
           raise(InstanceFailure, failure_message(what) +
@@ -794,7 +859,7 @@ module Kitchen
         raise unless managed || ManagedVMLifecycle.records(state)
 
         failure = "Could not save VM progress. Check permissions and free space for #{state_file.path}. (#{e.message})"
-        raise ManagedVMFailure, ManagedVMLifecycle.failure_message(what, instance.name, failure)
+        raise ManagedVMLifecycle.failure(what, instance.name, failure, state_write_failed: true)
       end
 
       def synchronize_or_call(what, state)
@@ -823,8 +888,14 @@ module Kitchen
       def log_failure(what, e)
         return if instance.logger.logdev.nil? && instance.logger.structured_logdev.nil?
 
+        message = failure_message(what)
+        code = FailureGuidance.code_for(e)
         [instance.logger.logdev, instance.logger.structured_logdev].compact.each do |logdev|
-          logdev.error(failure_message(what))
+          if code && logdev == instance.logger.structured_logdev
+            logdev.action_failure(message, code)
+          else
+            logdev.error(message)
+          end
           Error.formatted_trace(e).each { |line| logdev.error(line) }
         end
       end

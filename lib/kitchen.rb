@@ -75,7 +75,10 @@ module Kitchen
     end
 
     # @return [String] identifier for the current Kitchen process invocation
-    attr_writer :run_id
+    def run_id=(id)
+      Redaction.reset if @run_id != id
+      @run_id = id
+    end
 
     # Returns the root path of the Kitchen gem source code.
     #

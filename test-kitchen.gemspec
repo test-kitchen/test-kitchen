@@ -22,6 +22,7 @@ Gem::Specification.new do |gem|
 
   gem.required_ruby_version = ">= 3.4"
 
+  gem.add_dependency "activesupport",      ">= 7.2", "< 9.0"
   gem.add_dependency "bcrypt_pbkdf",       "~> 1.0" # ed25519 ssh key support
   gem.add_dependency "chef-utils",         ">= 16.4.35"
   gem.add_dependency "csv",                "~> 3.3"
@@ -30,9 +31,10 @@ Gem::Specification.new do |gem|
   gem.add_dependency "mixlib-install",     ">= 3.6", "< 5.0" # allow Cinc's mixlib-install 4.x fork
   gem.add_dependency "mixlib-shellout",    ">= 1.2", "< 4.0"
   gem.add_dependency "net-http",           ">= 0.2", "< 1.0"
-  gem.add_dependency "net-scp",            ">= 1.1", "< 5.0" # pinning until we can confirm 4+ works
-  gem.add_dependency "net-ssh",            ">= 2.9", "< 8.2.1" # pinning until we can confirm 8+ works
+  gem.add_dependency "net-scp",            ">= 1.1", "< 5.0"
+  gem.add_dependency "net-ssh",            ">= 2.9", "< 8.4"
   gem.add_dependency "net-ssh-gateway",    ">= 1.2", "< 3.0" # pinning until we can confirm 3+ works
+  gem.add_dependency "philiprehberger-log_filter", "~> 0.7.0"
   gem.add_dependency "ostruct",            "~> 0.6"
   gem.add_dependency "ratatui_ruby",       "~> 1.5.2"
   gem.add_dependency "syslog",             "~> 0.3"

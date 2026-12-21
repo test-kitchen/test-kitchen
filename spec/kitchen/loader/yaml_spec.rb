@@ -696,9 +696,9 @@ describe Kitchen::Loader::YAML do
           end
         end
 
-        it "uses an error hash with the raw file contents" do
+        it "omits the raw file contents from the error" do
           _(loader.diagnose[:global_config][:raw_data][:error][:raw_file])
-            .must_equal "&*%^*"
+            .must_equal Kitchen::Redaction::OMITTED
         end
 
         it "uses an error hash with the exception" do
@@ -724,9 +724,9 @@ describe Kitchen::Loader::YAML do
           end
         end
 
-        it "uses an error hash with the raw file contents" do
+        it "omits the raw file contents from the error" do
           _(loader.diagnose[:project_config][:raw_data][:error][:raw_file])
-            .must_equal "&*%^*"
+            .must_equal Kitchen::Redaction::OMITTED
         end
 
         it "uses an error hash with the exception" do
@@ -752,9 +752,9 @@ describe Kitchen::Loader::YAML do
           end
         end
 
-        it "uses an error hash with the raw file contents" do
+        it "omits the raw file contents from the error" do
           _(loader.diagnose[:local_config][:raw_data][:error][:raw_file])
-            .must_equal "&*%^*"
+            .must_equal Kitchen::Redaction::OMITTED
         end
 
         it "uses an error hash with the exception" do

@@ -26,6 +26,7 @@ module Kitchen
   module Transport
     # Default transport to use
     DEFAULT_PLUGIN = "ssh".freeze
+    DEFAULT_WINDOWS_PLUGIN = "winrm".freeze
 
     # Returns an instance of a transport given a plugin type string.
     #

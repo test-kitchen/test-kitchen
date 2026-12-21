@@ -7,7 +7,7 @@ menu:
     weight: 75
 ---
 
-Adds Test Kitchen support to an existing project. It writes a starter `kitchen.yml` in the project root and, optionally, adds the driver gems to a `Gemfile`.
+Adds Test Kitchen support to an existing project. It writes a starter `kitchen.yml` in the project root and, optionally, adds `test-kitchen` to a `Gemfile`.
 
 ```bash
 kitchen init [FLAGS]
@@ -17,9 +17,8 @@ kitchen init [FLAGS]
 
 ```bash
 kitchen init                                    # defaults: kitchen-vagrant, shell provisioner
-kitchen init -D kitchen-dokken                  # use the Dokken driver instead
-kitchen init -D kitchen-dokken -P chef_infra    # Dokken driver, Chef Infra provisioner
-kitchen init -D kitchen-ec2 kitchen-vagrant     # add more than one driver gem
+kitchen init -D kitchen-dokken -P dokken        # scaffold for the Dokken workflow
+kitchen init -D kitchen-ec2                     # write driver.name: ec2
 kitchen init --create-gemfile                   # create a Gemfile if none exists
 ```
 
@@ -27,11 +26,11 @@ kitchen init --create-gemfile                   # create a Gemfile if none exist
 
 | Flag | Alias | Default | Description |
 | ---- | ---- | ---- | ---- |
-| `--driver GEM [GEM...]` | `-D` | `kitchen-vagrant` | One or more driver gems to install or add to the Gemfile. |
+| `--driver GEM [GEM...]` | `-D` | `kitchen-vagrant` | Driver gem names. The first is used to generate `driver.name`. |
 | `--provisioner NAME` | `-P` | `shell` | The default provisioner to write into `kitchen.yml`. |
 | `--create-gemfile` | | `false` | Create a `Gemfile` if the project does not have one. |
 
-`--driver` takes a list, so several drivers can be added at once. `--provisioner` takes a single name.
+`--driver` accepts a list. Only the first entry is used in the generated configuration. `--provisioner` takes a single name.
 
 ### What it creates
 
@@ -55,7 +54,9 @@ suites:
     attributes:
 ```
 
-The driver name is derived from the gem name with the `kitchen-` prefix removed, so `-D kitchen-dokken` produces `name: dokken`.
+The generator removes the `kitchen-` prefix from the first driver gem name. Check the plugin’s documented configuration name. For example, `-D kitchen-google` writes `name: google`, which must be changed to `name: gce` for [kitchen-google](/docs/drivers/google).
+
+Declare the driver and other required plugins in your Gemfile or install them into the Ruby environment that runs `kitchen`. For the [Dokken workflow](/docs/drivers/dokken), install `kitchen-dokken` and set `transport.name: dokken` alongside the generated driver and provisioner settings.
 
 If the project has a `metadata.rb`, the cookbook name is read from it and the default suite's run list is pre-populated with `recipe[<cookbook>::default]`.
 
@@ -65,7 +66,7 @@ Alongside `kitchen.yml`, init also:
 | ---- | ---- |
 | Creates `test/integration/default/` | No test directory exists yet. |
 | Creates `chefignore` | Always. |
-| Adds driver gems to `Gemfile` | A `Gemfile` exists, or `--create-gemfile` was passed. |
+| Adds `gem "test-kitchen"` to `Gemfile` | A `Gemfile` exists, or `--create-gemfile` was passed. |
 | Appends `.kitchen/` entries to `.gitignore` | The project is a git repository. |
 | Adds Kitchen Rake tasks to `Rakefile` | A `Rakefile` exists and does not already have them. |
 | Adds Kitchen Thor tasks to `Thorfile` | A `Thorfile` exists and does not already have them. |

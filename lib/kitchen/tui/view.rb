@@ -239,10 +239,18 @@ module Kitchen
         title, lines = case @app.screen
                        when :brief
                          report = @app.brief || "Brief report unavailable for this run."
-                         ["Failed run · #{@app.focused_instance.name}", report.lines.flat_map { |text| wrap(text.chomp, area.width - 1) }]
+                         command = @app.diagnostic_command
+                         guidance = [@app.guidance_summary, ("Check the current instance: #{command}" if command)].compact
+                         lines = (guidance + report.lines).flat_map { |text| wrap(text.chomp, area.width - 1) }
+                         ["Failed run · #{@app.focused_instance.name}", lines]
+                       when :share_preview
+                         lines = @app.share_preview.lines.flat_map { |text| wrap(text.chomp, area.width - 1) }
+                         ["Copy failure brief", lines]
                        when :plan then ["Run preview", plan_lines]
                        when :actions then ["Instance actions", action_lines]
                        when :config then ["Instance configuration", @app.configuration]
+                       when :release_status
+                         ["Published artifact", @app.output.to_s.lines.flat_map { |text| wrap(text.chomp, area.width - 1) }]
                        when :compare then ["Run comparison", @app.compare]
                        else ["Kitchen output", @app.output.to_s.lines.map(&:chomp)]
                        end
@@ -282,12 +290,16 @@ module Kitchen
         { "v" => "verify", "c" => "converge", "l" => "login", "d" => "doctor" }.each do |key, command|
           lines << "[#{key}] #{@app.project.command_preview(command, [instance.name])}"
         end
+        lines << "[r] Published artifact and scan status" if instance.release_status_supported?
         lines
       end
 
       def draw_footer(area)
         message = if @app.prompt
-                    " #{@app.prompt[:kind].capitalize}: #{@app.prompt[:text]}▏ [Enter] Apply   [Esc] Cancel"
+                    label = @app.prompt[:label] || @app.prompt[:kind].capitalize
+                    input = " #{label}: #{@app.prompt[:text]}▏"
+                    input << " [Enter] Apply   [Esc] Cancel" unless @app.screen == :release_status
+                    input
                   else
                     " #{@app.notice}"
                   end
@@ -300,7 +312,17 @@ module Kitchen
                   " [ / ] Failures   [t] Follow   [z] Maximise   [b] Brief   [c] Compare   [a] Actions   [i] Config   [Tab] Instance   [Esc] Matrix"]
                when :brief
                  [" [Enter] Full log at failure   [↑↓] Scroll   [ / ] Failures",
-                  " [a] Actions   [i] Config   [Tab] Instance   [Esc] Matrix"]
+                  " [d] Copy doctor command   [r] Copy run ID   [s] Preview shareable brief   [Esc] Matrix"]
+               when :share_preview
+                 [" [Enter] Copy brief   [↑↓] Scroll   [Esc] Back"]
+               when :release_status
+                 if @app.prompt
+                   [" [Enter] Apply   [Esc] Cancel"]
+                 elsif @app.release_filters_available?
+                   [" [s] Severity [m] Min score [d] Date", " [x] Reset [↑↓] Scroll [Esc] Back"]
+                 else
+                   [" [↑↓ / PgUp / PgDn] Scroll   [Esc] Back"]
+                 end
                when :plan then [" [y] Run   [↑↓] Scroll   [Esc] Back"]
                when :setup then [" [↑↓] Recipe   [Enter] Write configuration   [q] Quit"]
                else [" [↑↓ / PgUp / PgDn] Scroll   [Esc] Back"]

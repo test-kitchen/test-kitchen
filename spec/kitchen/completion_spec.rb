@@ -46,7 +46,7 @@ describe "Kitchen shell completion" do
 
   it "keeps the fast-path command list aligned with the CLI's selector commands" do
     selector_commands = Kitchen::CLI.tasks.values.select { |command| command.usage.include?("INSTANCE|REGEXP") }
-    assert_equal selector_commands.map(&:name).sort, Kitchen::Completion::INSTANCE_COMMANDS.sort
+    assert_equal selector_commands.map { |command| command.usage.split.first }.sort, Kitchen::Completion::INSTANCE_COMMANDS.sort
     assert_equal :list, Kitchen::CLI.map[:status]
     assert_empty Kitchen::CLI.class_options
   end
@@ -81,7 +81,9 @@ describe "Kitchen shell completion" do
 
     names = candidates
     assert_equal %w{default-extra-ubuntu-2404 other-windows-2025}, names
-    assert_equal %w{default-extra-ubuntu-2404}, candidates("verify", "def")
+    %w{verify build publish}.each do |command|
+      assert_equal %w{default-extra-ubuntu-2404}, candidates(command, "def")
+    end
     refute File.exist?(File.join(@project, ".kitchen"))
     assert_equal names, kitchen("list", "--bare").lines.map(&:chomp).sort
 
@@ -136,6 +138,22 @@ describe "Kitchen shell completion" do
     assert_empty kitchen("__complete", "zsh", "box", "def")
     assert_equal ["instances", "default-ubuntu"],
       kitchen("__complete", "bash", "kitchen verify --test-base-path='a path' \"def", "\"def").split("\0")
+  end
+
+  it "completes publish selectors and the nested status command in Bash, Zsh and Fish" do
+    write_config "platforms: [{name: ubuntu}]\nsuites: [{name: default}]"
+
+    assert_equal %w{default-ubuntu status}, candidates("publish")
+    assert_equal %w{status}, candidates("publish", "sta")
+    assert_equal %w{default-ubuntu}, candidates("publish", "def", "status", "--artifact-id", "ami-example")
+    assert_equal %w{default-ubuntu}, candidates("publish", "def", "status", "--json")
+    assert_empty kitchen("__complete", "zsh", "publish", "def", "status", "--artifact-id")
+    assert_empty kitchen("__complete", "zsh", "publish", "def", "status", "previous")
+    assert_equal %w{instances status}, kitchen("__complete", "bash", "kitchen publish sta", "sta").split("\0")
+    assert_equal %w{instances default-ubuntu},
+      kitchen("__complete", "bash", "kitchen publish status --artifact-id=ami-example def", "def").split("\0")
+    assert_equal %w{instances default-ubuntu},
+      kitchen("__complete", "fish", "publish", "def", "status", "--artifact-id=ami-example").split("\0")
   end
 
   it "parses options without loading the full CLI at completion time" do

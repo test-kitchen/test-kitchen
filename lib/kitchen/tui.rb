@@ -1,7 +1,12 @@
 # frozen_string_literal: true
 
+require "base64" unless defined?(Base64)
+require "date" unless defined?(Date)
+require "json" unless defined?(JSON)
+require "time" unless defined?(Time.iso8601)
 require "ratatui_ruby"
 require_relative "../kitchen"
+require_relative "release_report"
 require_relative "tui/history"
 require_relative "tui/project"
 require_relative "tui/view"
@@ -14,7 +19,7 @@ module Kitchen
 
     attr_reader :project, :screen, :cursor, :marked, :filter, :run_id, :offset,
       :horizontal, :wrap, :expanded, :follow, :notice, :prompt, :query,
-      :plan, :output, :recipe, :highlight, :page, :configuration, :brief
+      :plan, :output, :recipe, :highlight, :page, :configuration, :brief, :release_report, :share_preview
 
     def self.clean(text)
       text.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
@@ -68,12 +73,14 @@ module Kitchen
       if (result = project.reap)
         action, status, text = result
         @notice = "#{action.capitalize} #{status.success? ? "finished" : "failed (#{status.exitstatus || status.termsig})"}"
-        if %w{doctor list}.include?(action)
-          @screen = :output
+        if ["doctor", "list", "publish status"].include?(action)
+          @screen = action == "publish status" ? :release_status : :output
           @offset = 0
           if action == "list"
             @output = probe_output(text)
             @probes[checking.targets.first] = @output.lines.first(2).map(&:strip).join(" · ") if status.success?
+          elsif action == "publish status"
+            @output = release_report_output(text, status)
           else
             @output = text
           end
@@ -92,6 +99,10 @@ module Kitchen
       end
     rescue SystemCallError => e
       @notice = e.message
+    end
+
+    def release_filters_available?
+      @release_report&.fetch(:findings)&.any?
     end
 
     def visible_instances
@@ -124,6 +135,17 @@ module Kitchen
 
     def run
       runs.find { |candidate| candidate.id == run_id }
+    end
+
+    def diagnostic_command
+      name = focused_instance&.name
+      return unless project.instances.one? { |instance| instance.name == name }
+
+      FailureGuidance.command(name)
+    end
+
+    def guidance_summary
+      FailureGuidance::SUMMARIES[run&.guidance]
     end
 
     def spinner
@@ -215,9 +237,11 @@ module Kitchen
       when :matrix then matrix_key(key)
       when :log then log_key(key)
       when :brief then brief_key(key)
+      when :share_preview then share_preview_key(key)
       when :plan then plan_key(key)
       when :setup then setup_key(key)
       when :actions then actions_key(key)
+      when :release_status then release_status_key(key)
       else detail_key(key)
       end
     rescue SystemCallError => e
@@ -319,6 +343,9 @@ module Kitchen
 
     def brief_key(key)
       case key
+      when "d" then copy_text(diagnostic_command, "diagnostic command")
+      when "r" then copy_text(run&.invocation_id, "run ID")
+      when "s" then preview_share
       when "enter", "l"
         @screen = :log
         @offset = 0
@@ -330,6 +357,43 @@ module Kitchen
       when "i" then open_config(focused_instance)
       else detail_key(key)
       end
+    end
+
+    def preview_share
+      return unless run&.failure
+
+      event = run.failed_event
+      summary = guidance_summary || "Kitchen recorded a failure. Review the full log locally for details."
+      fields = ["Test Kitchen failure brief"]
+      fields << "Run ID: #{run.invocation_id}" if run.invocation_id
+      fields << "Failed phase: #{event.phase}" if FailureGuidance::PHASES.include?(event.phase)
+      fields << summary
+      command = diagnostic_command
+      fields << "Check the current instance: #{command}" if command
+      @share_preview = fields.join("\n").freeze
+      @brief_offset = @offset
+      @offset = 0
+      @screen = :share_preview
+    end
+
+    def share_preview_key(key)
+      case key
+      when "enter" then copy_text(share_preview, "failure brief")
+      when "esc"
+        @screen = :brief
+        @offset = @brief_offset
+        @share_preview = nil
+      else detail_key(key)
+      end
+    end
+
+    def copy_text(value, description)
+      return @notice = "No #{description} available" unless value
+
+      # OSC 52 sends text to the clipboard of the terminal displaying Kitchen.
+      $stdout.write("\e]52;c;#{Base64.strict_encode64(value)}\a")
+      $stdout.flush
+      @notice = "Sent #{description} to the terminal clipboard"
     end
 
     def log_key(key)
@@ -397,9 +461,12 @@ module Kitchen
       when "esc" then @prompt = nil
       when "backspace" then prompt[:text].chop!
       when "enter"
-        if prompt[:kind] == :filter
+        case prompt[:kind]
+        when :filter
           @filter = prompt[:text]
           @cursor = 0
+        when :"artifact id" then start_release_status(prompt[:text].strip)
+        when :minimum_score, :first_seen_since then set_release_filter(prompt[:kind], prompt[:text].strip)
         else
           @query = prompt[:text]
           find(1)
@@ -500,6 +567,8 @@ module Kitchen
         end
       when "d" then start_diagnostic("doctor")
       when "p" then start_diagnostic("list")
+      when "r"
+        @prompt = { kind: :"artifact id", text: +"" } if focused_instance.release_status_supported?
       end
     end
 
@@ -513,6 +582,95 @@ module Kitchen
       when "d" then start_diagnostic("doctor") if screen == :config
       when "v" then start_diagnostic("list") if screen == :config
       end
+    end
+
+    def start_release_status(artifact_id)
+      return @notice = "Enter an artifact ID" if artifact_id.empty?
+
+      started = project.start("publish status", [focused_instance.name], ["--artifact-id=#{artifact_id}", "--json"])
+      @notice = started ? "Reading release status" : "A Kitchen action is running"
+    end
+
+    def release_report_output(text, status)
+      @release_report = nil
+      @release_filters = {}
+      return text unless status.success?
+
+      report = JSON.parse(text, symbolize_names: true)
+      output = ReleaseReport.lines(report)
+      @release_report = report
+      self.class.clean(output.join("\n"))
+    rescue JSON::ParserError, KeyError, TypeError, NoMethodError
+      "Kitchen returned an invalid release report."
+    end
+
+    def release_status_key(key)
+      return detail_key(key) unless release_filters_available?
+
+      case key
+      when "s"
+        @release_filters[:high_only] = !@release_filters[:high_only]
+        apply_release_filters
+      when "m"
+        @prompt = { kind: :minimum_score, label: "Min score (0–10)", text: @release_filters[:minimum_score].to_s.dup }
+      when "d"
+        @prompt = { kind: :first_seen_since, label: "Since (YYYY-MM-DD UTC)", text: @release_filters[:first_seen_since].to_s.dup }
+      when "x"
+        @release_filters.clear
+        apply_release_filters
+      else
+        detail_key(key)
+      end
+    end
+
+    def set_release_filter(kind, text)
+      value = if !text.empty? && kind == :minimum_score
+                score = Float(text, exception: false)
+                return @notice = "Enter a score from 0 to 10, or leave blank." unless score&.between?(0, 10)
+
+                score
+              elsif !text.empty?
+                raise Date::Error unless text.match?(/\A\d{4}-\d{2}-\d{2}\z/)
+
+                Date.iso8601(text, Date::GREGORIAN)
+              end
+      @release_filters[kind] = value
+      apply_release_filters
+    rescue Date::Error
+      @notice = "Enter a valid UTC date (YYYY-MM-DD), or leave blank."
+    end
+
+    def apply_release_filters
+      all = @release_report.fetch(:findings)
+      high_only, minimum_score, since = @release_filters.values_at(:high_only, :minimum_score, :first_seen_since)
+      findings = all.select do |finding|
+        score = finding[:score]
+        (!high_only || %w{high critical}.include?(finding[:severity])) &&
+          (!minimum_score || (score.is_a?(Numeric) && score >= minimum_score)) &&
+          (!since || first_seen_since?(finding, since))
+      end
+
+      active = [
+        ("High/Critical" if high_only),
+        ("score ≥ #{minimum_score}" if minimum_score),
+        ("first seen since #{since} UTC" if since),
+      ].compact
+      lines = if active.empty?
+                ReleaseReport.lines(@release_report)
+              else
+                ["Showing #{findings.size} of #{all.size} findings · #{active.join(" · ")}",
+                 *ReleaseReport.lines(@release_report.merge(findings:), empty_message: "No findings match the filters.")]
+              end
+      @output = self.class.clean(lines.join("\n"))
+      @notice = nil
+      @offset = 0
+    end
+
+    def first_seen_since?(finding, since)
+      timestamp = finding[:first_observed_at]
+      timestamp.is_a?(String) && Time.iso8601(timestamp).utc.to_date >= since
+    rescue ArgumentError
+      false
     end
 
     def start_diagnostic(action)

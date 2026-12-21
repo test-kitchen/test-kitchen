@@ -6,6 +6,7 @@ require "tmpdir" unless defined?(Dir.mktmpdir)
 require_relative "catalog"
 require_relative "cache"
 require_relative "registry"
+require_relative "../redaction"
 
 module Kitchen
   module Box
@@ -44,11 +45,13 @@ module Kitchen
 
         results = entries.map { |entry| check_entry(source, entry) }
         if options[:json]
-          puts JSON.pretty_generate(results)
+          puts JSON.pretty_generate(results.map { |entry| Redaction.current.structure(entry) })
         else
           results.each do |entry|
             status = entry[:error] ? "FAIL" : entry[:status] || "OK"
-            puts "#{status}  #{entry[:file] || entry[:verified_url] || [entry[:url], *entry[:mirrors]].join(", ")}#{entry[:error] && "  #{entry[:error]}"}"
+            location = entry[:file] || entry[:verified_url] || [entry[:url], *entry[:mirrors]].join(", ")
+            detail = entry[:error] && "  #{entry[:error]}"
+            puts "#{status}  #{Redaction.current.text("#{location}#{detail}")}"
           end
         end
         exit 1 if results.any? { |entry| entry[:error] }

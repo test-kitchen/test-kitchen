@@ -183,7 +183,7 @@ module Kitchen
 
       def format_event(event)
         case options[:format]
-        when "ndjson" then JSON.generate(event)
+        when "ndjson" then JSON.generate(event.except("failure_guidance"))
         when nil, "text" then event["message"].to_s
         end
       end

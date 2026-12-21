@@ -13,24 +13,24 @@ kitchen-cloudstack is a Test Kitchen *driver* for [Apache CloudStack](https://cl
 
 - An Apache CloudStack or Citrix CloudPlatform deployment
 - API credentials: an API key, a secret key, and the API URL
-- Test Kitchen 3.0 or newer
-- `cloudstack_client`, installed automatically as a dependency
+- Ruby 3.1 or later
+- Test Kitchen 4.x for the example below
+- `fog-cloudstack`, installed automatically as a dependency
 
 ### Installation
 
-```bash
-gem install kitchen-cloudstack
-```
-
-Or, for a project-local bundle:
+The `kitchen-cloudstack` 0.24.0 gem on public RubyGems requires Test Kitchen below 3.
+For Test Kitchen 4, use Bundler with the compatible [v1.1.0 GitHub tag](https://github.com/test-kitchen/kitchen-cloudstack/releases/tag/v1.1.0).
 
 ```ruby
 # Gemfile
 source "https://rubygems.org"
 
-gem "test-kitchen"
-gem "kitchen-cloudstack"
+gem "test-kitchen", "~> 4.0"
+gem "kitchen-cloudstack", git: "https://github.com/test-kitchen/kitchen-cloudstack.git", tag: "v1.1.0"
 ```
+
+Run `bundle install`, then invoke Test Kitchen with `bundle exec kitchen`.
 
 ### Authentication
 
@@ -73,6 +73,8 @@ suites:
     run_list:
       - recipe[my_cookbook::default]
 ```
+
+This example uses `chef_infra`. Add a compatible [Chef Infra provisioner](/docs/provisioners/chef) to the same bundle before running it.
 
 Template, service offering, and zone are usually set per platform, since they are what differs between operating systems. Everything else usually belongs in the top-level `driver:` block.
 

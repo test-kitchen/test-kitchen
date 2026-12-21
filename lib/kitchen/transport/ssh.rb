@@ -17,6 +17,7 @@
 
 require_relative "../../kitchen"
 require_relative "../util"
+require_relative "../failure_guidance"
 
 require "fileutils" unless defined?(FileUtils)
 require "net/ssh" unless defined?(Net::SSH)
@@ -107,12 +108,22 @@ module Kitchen
         end
       end
 
+      # Authenticate once without running a remote command.
+      def doctor_connection(state, timeout:)
+        data = config.to_hash.merge(state)
+        return :skipped if data[:hostname].to_s.empty?
+
+        options = connection_options(data.merge(connection_timeout: timeout))
+        options[:logger] = ::Logger.new(nil)
+        options[:non_interactive] = true
+        Connection.new(options).authenticate
+        :passed
+      end
+
       # (see Base#cleanup!)
       def cleanup!
         if @connection
-          string_to_mask = "[SSH] shutting down previous connection #{@connection}"
-          masked_string = Util.mask_values(string_to_mask, %w{password ssh_http_proxy_password})
-          logger.debug(masked_string)
+          logger.debug(Redaction.current.text("[SSH] shutting down previous connection #{@connection}"))
           @connection.close
           @connection = @connection_options = nil
         end
@@ -134,13 +145,23 @@ module Kitchen
           @session = nil
         end
 
+        def authenticate
+          if ssh_gateway
+            gateway = Net::SSH::Gateway.new(ssh_gateway, ssh_gateway_username, options.merge(port: ssh_gateway_port))
+            gateway.ssh(hostname, username, options) { true }
+          else
+            session(retries: 1)
+          end
+        ensure
+          gateway&.shutdown!
+          close
+        end
+
         # (see Base::Connection#close)
         def close
           return if @session.nil?
 
-          string_to_mask = "[SSH] closing connection to #{self}"
-          masked_string = Util.mask_values(string_to_mask, %w{password ssh_http_proxy_password})
-          logger.debug(masked_string)
+          logger.debug(Redaction.current.text("[SSH] closing connection to #{self}"))
           session.close
         ensure
           @session = nil
@@ -150,9 +171,7 @@ module Kitchen
         def execute(command)
           return if command.nil?
 
-          string_to_mask = "[SSH] #{self} (#{command})"
-          masked_string = Util.mask_values(string_to_mask, %w{password ssh_http_proxy_password})
-          logger.debug(masked_string)
+          logger.debug(Redaction.current.text("[SSH] #{self} (#{command})"))
           exit_code = execute_with_exit_code(command)
 
           if exit_code != 0
@@ -382,9 +401,7 @@ module Kitchen
         def retry_connection(opts)
           log_msg = "[SSH] opening connection to #{self}"
           log_msg += " via #{ssh_gateway_username}@#{ssh_gateway}:#{ssh_gateway_port}" if ssh_gateway
-          masked_string = Util.mask_values(log_msg, %w{password ssh_http_proxy_password})
-
-          logger.debug(masked_string)
+          logger.debug(Redaction.current.text(log_msg))
           yield
         rescue *RESCUE_EXCEPTIONS_ON_ESTABLISH => e
           retries_left = opts[:retries] - 1
@@ -402,7 +419,7 @@ module Kitchen
             retry
           else
             logger.warn("[SSH] connection failed, terminating (#{e.inspect})")
-            raise SshFailed, "SSH session could not be established"
+            raise FailureGuidance.mark(SshFailed.new("SSH session could not be established"), "ssh_connection")
           end
         end
 
@@ -594,9 +611,7 @@ module Kitchen
       # @return [Ssh::Connection] an SSH Connection instance
       # @api private
       def reuse_connection
-        string_to_mask = "[SSH] reusing existing connection #{@connection}"
-        masked_string = Util.mask_values(string_to_mask, %w{password ssh_http_proxy_password})
-        logger.debug(masked_string)
+        logger.debug(Redaction.current.text("[SSH] reusing existing connection #{@connection}"))
         yield @connection if block_given?
         @connection
       end

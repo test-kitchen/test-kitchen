@@ -62,6 +62,108 @@ describe Kitchen::TUI do
     assert @project.start("test", targets, ["--no-log-overwrite"])
   end
 
+  it "opens the driver report from the instance actions menu" do
+    instance = complete_setup
+    instance.stubs(:release_status_supported?).returns(true)
+    @app.handle("a")
+    assert_includes capture(72, 25), "[r] Published artifact and scan status"
+
+    @project.expects(:start).with("publish status", [instance.name], ["--artifact-id=ami-12345678", "--json"]).returns(true)
+    @app.handle("r")
+    "ami-12345678".each_char { |char| @app.handle(char) }
+    @app.handle("enter")
+
+    report = {
+      artifact: { id: "ami-12345678", type: "AMI", visibility: "private" },
+      scan: { status: "completed", completed_at: "2026-12-10T11:34:44.598Z" },
+      findings: [{
+        id: "CVE-2026-1234", severity: "high", score: 7.2, score_source: "example",
+        first_observed_at: "2026-12-10T11:28:33Z", updated_at: "2026-12-10T11:30:00Z",
+        package_group: "dbus", affected_packages: ["dbus"], fix_available: true
+      }],
+    }
+    @project.stubs(:reap).returns(["publish status", stub(success?: true), JSON.generate(report)])
+    @app.refresh
+    assert_equal :release_status, @app.screen
+    assert_equal report, @app.release_report
+    assert_includes capture(55, 18), "Published artifact"
+    assert_includes capture(55, 18), "Scan: completed"
+    assert_includes capture(55, 18), "Upgrade dbus"
+  end
+
+  it "filters release findings by severity, minimum score and UTC first-observed date before grouping" do
+    complete_setup
+    report = {
+      artifact: { id: "ami-12345678" },
+      scan: { status: "completed" },
+      findings: [
+        { id: "CVE-2026-1001", severity: "high", score: 6.6, first_observed_at: "2026-12-10T00:00:00Z", package_group: "dbus" },
+        { id: "CVE-2026-1002", severity: "critical", score: 9, first_observed_at: "2026-12-10T00:30:00+01:00", package_group: "glibc" },
+        { id: "CVE-2026-1003", severity: "high", score: 0.0, first_observed_at: "2026-12-10T02:00:00Z", package_group: "dbus" },
+        { id: "CVE-2026-1004", severity: "medium", score: 8, package_group: "expat" },
+        { id: "CVE-2026-1005", severity: "high", first_observed_at: "2026-12-10T02:00:00Z", package_group: "dbus" },
+      ],
+    }
+    @project.stubs(:reap).returns(["publish status", stub(success?: true), JSON.generate(report)])
+    @app.refresh
+    assert_includes capture(36, 18), "[s] Severity [m] Min score [d] Date"
+
+    @app.handle("s")
+    assert_includes @app.output, "Showing 4 of 5 findings"
+    refute_includes @app.output, "expat"
+    @app.handle("s")
+    assert_includes @app.output, "5 findings across 3 package groups"
+    @app.handle("s")
+
+    @app.handle("m")
+    assert_includes capture(36, 18), "[Enter] Apply   [Esc] Cancel"
+    ["6", ".", "6", "enter"].each { |key| @app.handle(key) }
+    assert_includes @app.output, "Showing 2 of 5 findings"
+    assert_includes @app.output, "CVE-2026-1001 (6.6)"
+    refute_includes @app.output, "CVE-2026-1005"
+
+    @app.handle("d")
+    "2026-12-10".each_char { |key| @app.handle(key) }
+    @app.handle("enter")
+    assert_includes @app.output, "Showing 1 of 5 findings"
+    assert_includes @app.output, "1 finding across 1 package group"
+    refute_includes @app.output, "glibc"
+
+    @app.handle("d")
+    10.times { @app.handle("backspace") }
+    "2026-02-30".each_char { |key| @app.handle(key) }
+    @app.handle("enter")
+    assert_match(/Enter a valid UTC date/, @app.notice)
+    assert_includes @app.output, "Showing 1 of 5 findings"
+
+    @app.handle("d")
+    10.times { @app.handle("backspace") }
+    "2026-12-11".each_char { |key| @app.handle(key) }
+    @app.handle("enter")
+    assert_includes @app.output, "No findings match the filters."
+    assert_equal report, @app.release_report
+
+    @app.handle("x")
+    assert_includes @app.output, "5 findings across 3 package groups"
+  end
+
+  it "reads the full release report from a subprocess apart from diagnostics" do
+    output = "x" * 131_073
+    command = 'warn "driver diagnostic"; print "x" * 131_073'
+    job = Kitchen::TUI::Project::Job.new("publish status", [], [RbConfig.ruby, "-e", command], Dir.pwd)
+    result = Timeout.timeout(5) do
+      loop do
+        completed = job.poll
+        break completed if completed
+
+        sleep 0.01
+      end
+    end
+
+    assert result[1].success?
+    assert_equal output, result[2]
+  end
+
   it "shows a final cleanup failure in the brief and jumps to its event in full logs" do
     instance = complete_setup
     path = instance.structured_log_path
@@ -324,6 +426,22 @@ describe Kitchen::TUI do
     assert_equal "Login ended", @app.notice
   end
 
+  it "preserves both logs for every instance when recovery login fails" do
+    config = YAML.safe_load(@project.preview(1))
+    config.fetch("suites") << { "name" => "other" }
+    File.write(@path, YAML.dump(config))
+    @project.refresh
+    instances = @project.instances
+    assert_equal 2, instances.size
+
+    paths = instances.flat_map { |instance| [instance.log_path, instance.structured_log_path] }
+    paths.each { |path| emit(path, "Saved run") }
+
+    _, error = capture_subprocess_io { refute @project.login(instances.first) }
+    assert_includes error, "has not yet been created"
+    paths.each { |path| assert_includes File.read(path), "Saved run", path }
+  end
+
   it "closes both reader-side log handles before discarding the instance collection" do
     instance = complete_setup
     instance.logger.logdev.close
@@ -332,6 +450,36 @@ describe Kitchen::TUI do
     instance.logger.structured_logdev.expects(:close)
     @project.close
     assert_empty @project.instances
+  end
+
+  it "previews the exact share text and keeps raw errors and unrelated guidance out" do
+    instance = complete_setup
+    path = instance.structured_log_path
+    run = "aabbccdd-0011-4233-8455-aabbccddeeff"
+    action = "11223344-aabb-4ccd-8899-001122334455"
+    emit(path, "secret@example.test", id: run, action:, phase: "converge", level: "error")
+    File.open(path, "a") do |file|
+      event = { instance: "other", kitchen_run_id: run, action_id: action, action: "converge",
+                event_type: "log", level: "error", message: "Converge failed on instance <default-local>.",
+                failure_guidance: "vm_cleanup" }
+      file.puts(JSON.generate(event))
+      file.puts(JSON.generate(event.merge(instance: "default-local", failure_guidance: "ssh_connection")))
+    end
+    @project.history(instance).refresh
+
+    @app.handle("l")
+    assert_equal :brief, @app.screen
+    assert_includes @app.guidance_summary, "SSH session"
+    assert_equal 2, @app.run.events.size
+    run_output, = capture_io { @app.handle("r") }
+    assert_equal "\e]52;c;#{Base64.strict_encode64(run)}\a", run_output
+    @app.handle("s")
+    assert_equal :share_preview, @app.screen
+    assert_includes @app.share_preview, "Failed phase: converge"
+    assert_includes @app.share_preview, "kitchen doctor --exact -- default-local"
+    refute_includes @app.share_preview, "secret@example.test"
+    copy_output, = capture_io { @app.handle("enter") }
+    assert_equal "\e]52;c;#{Base64.strict_encode64(@app.share_preview)}\a", copy_output
   end
 
   it "opens the CLI-format brief and jumps to the same failure in the full log" do
@@ -369,7 +517,7 @@ describe Kitchen::TUI do
     emit(events, "TLS listener is closed", id: archived, level: "error")
     emit(events, "Verify failed on instance <default-local>.", id: archived, level: "error")
     File.write(File.join(directory, "run.json"), JSON.generate({
-      "run_id" => archived, "command" => "test", "selector" => "all", "started_at" => "2026-12-03T12:00:00Z", "result" => "failed",
+      "run_id" => archived, "command" => "test", "selector" => "all", "started_at" => "2026-12-03T12:00:00Z", "result" => "failed"
     }))
     @app.refresh
     @app.handle("l")

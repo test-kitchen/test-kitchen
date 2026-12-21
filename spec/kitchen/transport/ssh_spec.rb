@@ -42,6 +42,30 @@ describe Kitchen::Transport::Ssh do
     _(transport.diagnose_plugin[:version]).must_equal Kitchen::VERSION
   end
 
+  describe "doctor_connection" do
+    it "uses configured credentials without prompting or opening a command channel" do
+      session = mock("authenticated session")
+      session.expects(:close)
+      Net::SSH.expects(:start).once.with("guest.test", "root",
+        has_entries(non_interactive: true, timeout: 5)).returns(session)
+
+      _(transport.doctor_connection({ hostname: "guest.test" }, timeout: 5)).must_equal :passed
+    end
+
+    it "closes the gateway after checking authentication" do
+      config[:ssh_gateway] = "gateway.test"
+      config[:ssh_gateway_username] = "operator"
+      gateway = mock("gateway")
+      Net::SSH::Gateway.expects(:new).once.with("gateway.test", "operator",
+        has_entries(non_interactive: true)).returns(gateway)
+      gateway.expects(:ssh).once.with("guest.test", "root",
+        has_entries(non_interactive: true)).yields(mock("authenticated session"))
+      gateway.expects(:shutdown!).once
+
+      _(transport.doctor_connection({ hostname: "guest.test" }, timeout: 5)).must_equal :passed
+    end
+  end
+
   describe "default_config" do
     it "sets :port to 22 by default" do
       _(transport[:port]).must_equal 22

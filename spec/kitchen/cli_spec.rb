@@ -52,6 +52,74 @@ module Kitchen
       end
     end
 
+    it "keeps the publish selector path, including an escaped status selector" do
+      instance = stub(name: "status-ubuntu", cleanup!: nil)
+      Config.any_instance.stubs(:instances).returns(Collection.new([instance]))
+      instance.expects(:publish).twice
+      instance.expects(:release_status).never
+
+      capture_io { CLI.start(%w{publish status-ubuntu}) }
+      capture_io { CLI.start(%w{publish -- status}) }
+    end
+
+    describe "publish status" do
+      it "documents inspection under publish" do
+        publish_help, = capture_io { CLI.start(%w{publish --help}) }
+        status_help, = capture_io { CLI.start(%w{publish status --help}) }
+
+        assert_includes publish_help, "kitchen publish status --help"
+        assert_includes status_help, "publish status INSTANCE|REGEXP"
+        assert_includes status_help, "--artifact-id"
+      end
+
+      let(:report) do
+        {
+          artifact: { id: "ami-0123456789abcdef0", type: "AMI", visibility: "private" },
+          scan: { status: "completed", completed_at: "2026-12-10T11:34:44.598Z" },
+          findings: [{
+            id: "CVE-2026-1234", severity: "high", score: 6.6, score_source: "example",
+            first_observed_at: "2026-12-10T11:28:33.198Z", updated_at: "2026-12-10T11:30:00Z",
+            package_group: "dbus", affected_packages: ["dbus"], fixed_version: "1.2", fix_available: true
+          }],
+        }
+      end
+
+      it "prints the selected driver's report for the exact artifact" do
+        instance = stub(name: "default-ubuntu-2404")
+        Config.any_instance.stubs(:instances).returns(Collection.new([instance]))
+        instance.expects(:release_status).with(report[:artifact][:id]).returns(report)
+
+        output, = capture_io { CLI.start(%w{publish status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0}) }
+
+        assert_includes output, "Scan: completed 2026-12-10T11:34:44.598Z"
+        assert_includes output, "Upgrade dbus to 1.2."
+        assert_includes output, "HIGH CVE-2026-1234 (6.6)"
+      end
+
+      it "outputs the ungrouped release report as JSON" do
+        instance = stub(name: "default-ubuntu-2404")
+        Config.any_instance.stubs(:instances).returns(Collection.new([instance]))
+        instance.expects(:release_status).with(report[:artifact][:id]).returns(report)
+
+        output, = capture_io { CLI.start(%w{publish status default-ubuntu-2404 --artifact-id=ami-0123456789abcdef0 --json}) }
+
+        assert_equal report, JSON.parse(output, symbolize_names: true)
+      end
+
+      it "rejects ambiguous instance selectors before reading the report" do
+        instances = %w{default-ubuntu default-debian}.map { |name| stub(name:) }
+        Config.any_instance.stubs(:instances).returns(Collection.new(instances))
+        instances.each { |instance| instance.expects(:release_status).never }
+
+        capture_io do
+          error = assert_raises(SystemExit) do
+            CLI.start(%w{publish status default --artifact-id=ami-0123456789abcdef0})
+          end
+          _(error.status).must_equal 1
+        end
+      end
+    end
+
     describe "snapshot export" do
       it "invokes the existing driver export command" do
         instance = stub(name: "default-ubuntu-2404")
@@ -82,6 +150,16 @@ module Kitchen
 
       it "removes the old package entry point" do
         _(CLI.all_commands.key?("package")).must_equal false
+      end
+    end
+
+    %i{build publish}.each do |command|
+      it "runs #{command} for the selected instance" do
+        instance = stub(name: "default-ubuntu", cleanup!: nil)
+        instance.expects(command)
+        cli.config.stubs(:instances).returns(stub(get: instance))
+
+        cli.public_send(command, "default-ubuntu")
       end
     end
 
