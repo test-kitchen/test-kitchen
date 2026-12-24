@@ -12,7 +12,7 @@ group :test do
   gem "fiddle", platforms: :windows # FakeFS loads Reline's Windows backend.
   gem "maruku",    "~> 0.7"
   gem "minitest",  "~> 6.0", "< 6.2"
-  gem "mocha",     "~> 3.0"
+  gem "mocha",     "~> 4.0"
   gem "simplecov", "~> 1.0", require: false
   gem "yard",      "~> 0.9"
 end
