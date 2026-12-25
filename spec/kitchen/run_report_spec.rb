@@ -61,6 +61,8 @@ describe "Kitchen run reports" do
   end
 
   it "reports non-ASCII command output when no locale is set" do
+    skip "needs a POSIX shell and locale" if running_tests_on_windows?
+
     File.write(File.join(@project, "kitchen.yml"), <<~YAML)
       driver: {name: exec}
       transport: {name: exec}
