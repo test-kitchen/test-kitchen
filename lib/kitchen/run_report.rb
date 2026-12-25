@@ -102,7 +102,7 @@ module Kitchen
 
     def visit_sources(paths)
       paths.each do |path|
-        File.foreach(path) do |line|
+        File.foreach(path, encoding: Encoding::UTF_8) do |line|
           event = JSON.parse(line)
           next unless event.is_a?(Hash)
           next if File.basename(path) == "kitchen.ndjson" && event["instance"]

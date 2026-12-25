@@ -27,7 +27,7 @@ module Kitchen
     end
 
     def self.metadata(path)
-      data = JSON.parse(File.read(path))
+      data = JSON.parse(File.read(path, encoding: Encoding::UTF_8))
       data if data.is_a?(Hash)
     rescue JSON::ParserError, Errno::ENOENT
       nil

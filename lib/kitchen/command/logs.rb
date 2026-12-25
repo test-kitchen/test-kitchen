@@ -146,7 +146,7 @@ module Kitchen
       end
 
       def latest_session_id(path)
-        File.foreach(path).filter_map do |line|
+        File.foreach(path, encoding: Encoding::UTF_8).filter_map do |line|
           JSON.parse(line)["instance_session_id"]
         rescue JSON::ParserError
           nil
@@ -154,11 +154,11 @@ module Kitchen
       end
 
       def emit_file(path, session_id)
-        File.foreach(path) { |line| emit_line(line, session_id) }
+        File.foreach(path, encoding: Encoding::UTF_8) { |line| emit_line(line, session_id) }
       end
 
       def follow_file(path, session_id)
-        File.open(path, "r") do |file|
+        File.open(path, "r", encoding: Encoding::UTF_8) do |file|
           file.seek(0, IO::SEEK_END)
           loop do
             line = file.gets
