@@ -60,6 +60,28 @@ describe "Kitchen run reports" do
     refute Dir.exist?(File.join(@log_root, "runs"))
   end
 
+  it "reports non-ASCII command output when no locale is set" do
+    File.write(File.join(@project, "kitchen.yml"), <<~YAML)
+      driver: {name: exec}
+      transport: {name: exec}
+      provisioner: {name: shell, command: sh converge.sh, root_path: .kitchen/root}
+      platforms: [{name: localhost}]
+      suites: [{name: default}]
+    YAML
+    File.write(File.join(@project, "converge.sh"), "echo '✘ Paket für nginx fehlt'\nexit 1\n")
+    env = { "LC_ALL" => "C" }
+
+    _, errors, status = capture_run("default-localhost", action: "converge", env:)
+    refute status.success?
+    assert_includes errors.dup.force_encoding(Encoding::UTF_8), "STDOUT: ✘ Paket für nginx fehlt"
+
+    [%w{logs default-localhost}, %w{logs default-localhost --format=brief}].each do |argv|
+      logs, errors, status = kitchen(*argv, env:)
+      assert status.success?, errors
+      assert_includes logs.dup.force_encoding(Encoding::UTF_8), "STDOUT: ✘ Paket für nginx fehlt"
+    end
+  end
+
   it "selects an exact invocation across targets and prints a brief failed result" do
     write_config(fail: true)
     _, _, failed, first = capture_run("all")

@@ -203,6 +203,16 @@ describe Kitchen::Logger do
       _(structured_events(json_log).last.fetch("message")).must_equal "later run long-panel"
     end
 
+    it "keeps non-ASCII command output that is tagged as binary" do
+      Kitchen.register_secret("geheim-ü".b)
+      logger << "✘ Paket für nginx fehlt, password=hidden-credential geheim-ü\n".b
+      logger.error("Fehler: Paket für nginx fehlt".b)
+
+      _(structured_events(json_log).map { |event| event.fetch("message") }).must_equal(
+        ["✘ Paket für nginx fehlt, password=****** ******", "Fehler: Paket für nginx fehlt"]
+      )
+    end
+
     it "omits a message the policy cannot check while keeping framing and metadata" do
       logger.with_metadata(instance: "default-test", action: "converge") do
         logger.warn("password=hidden-credential \xFF")
