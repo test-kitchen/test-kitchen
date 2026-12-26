@@ -45,7 +45,7 @@ jobs:
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
           bundler-cache: true
       # Runs every spec file in its own process. The normal suite loads all of
       # lib into one process, which hides missing requires in the library
@@ -65,7 +65,7 @@ jobs:
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.0"
+          ruby-version: "4.1"
           bundler-cache: true
       # Fails if coverage drops below the minimum in spec/spec_helper.rb.
       - name: Unit tests with coverage
