@@ -48,7 +48,7 @@ module Kitchen
     # Register already-known strings, including values learned mid-run.
     def register(*values)
       @mutex.synchronize do
-        entries = values.grep(String).reject(&:empty?).map { |value| value.encode(Encoding::UTF_8) }
+        entries = values.grep(String).reject(&:empty?).map { |value| utf8(value) }
         entries = entries.reject { |value| @literal_values.key?(value) }
         return if entries.empty?
 
@@ -65,7 +65,7 @@ module Kitchen
     def text(value, allow_binary: false)
       message = value.to_s
       binary = allow_binary && message.encoding == Encoding::BINARY
-      message = message.encode(Encoding::UTF_8) unless binary
+      message = utf8(message) unless binary
       return OMITTED unless message.valid_encoding?
 
       failed, rules = @mutex.synchronize { [@registry_failed, binary ? @binary_rules : @literal_rules] }
@@ -113,6 +113,15 @@ module Kitchen
     end
 
     private
+
+    # Command output is tagged as binary, or as US-ASCII when no locale is set,
+    # also when its bytes are UTF-8. Such a string can't be transcoded, so read
+    # its bytes as UTF-8. The caller checks that they are valid.
+    def utf8(value)
+      return value.encode(Encoding::UTF_8) unless [Encoding::BINARY, Encoding::US_ASCII].include?(value.encoding)
+
+      value.dup.force_encoding(Encoding::UTF_8)
+    end
 
     def replacement_filter(pattern)
       Philiprehberger::LogFilter::Filter.new.replace(pattern, MASK)
